@@ -1276,7 +1276,7 @@ function fail(e: unknown) {
   const mine = visit
   if (away(e)) setTimeout(() => { if (mine === visit) void route() }, 1e4)   // it opens by itself once it can
 }
-const frame = (on: boolean) => { document.body.className = on ? "in" : ""; $("side").hidden = !on; if (!on) tint(); document.querySelector(".roombar")?.remove(); if (on && hosting) document.body.append(el("a", {className: "roombar", href: roomLink(hosting)}, icon("people"), "Back to your room")) }
+const frame = (on: boolean) => { document.body.className = on ? "in" : ""; document.body.classList.toggle("watching", !$("player").hidden && !mini) /* a film that somebody started while this page was loading stays in front */; $("side").hidden = !on; if (!on) tint(); document.querySelector(".roombar")?.remove(); if (on && hosting) document.body.append(el("a", {className: "roombar", href: roomLink(hosting)}, icon("people"), "Back to your room")) }
 const still_ = matchMedia("(prefers-reduced-motion: reduce)"), MOTIONS: [string, string][] = [["", "Automatic"], ["full", "Full"], ["less", "Less"], ["none", "None"]]
 /** Whether nothing should move: what they chose here, or else what they told their device. */
 /** A TV with a gigabyte or less, such as the smaller Fire TV sticks. Without animations it answers the remote sooner. */
@@ -1356,7 +1356,7 @@ async function route() {
       if (alone() && !opened) { opened = true; lookForNewer() }
     }
     document.documentElement.dataset.way = prefs.motion === "less" ? "" : name === "item" && !back ? "in" : back && document.body.dataset.page === "item" ? "back" : ""   // on a phone a title slides over the page it came from
-    "startViewTransition" in document && !calm.matches && !mini && drawn++ && main.scrollHeight < innerHeight * 12 ? turnPage(paint) : paint()   // somebody quick already opened the next page
+    "startViewTransition" in document && !calm.matches && $("player").hidden && drawn++ && main.scrollHeight < innerHeight * 12 ? turnPage(paint) : paint()   // somebody quick already opened the next page
   } catch (e) { if (mine === visit) fail(e) } finally { clearTimeout(slow) }
 }
 
