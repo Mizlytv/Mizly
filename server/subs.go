@@ -208,6 +208,9 @@ func (h *Hub) subtitleJob(p *Play) (*subJob, error) {
 		if err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("%s: subtitles: %v", c.Name, err)
 		}
+		if err != nil {
+			os.RemoveAll(dir) // ffmpeg could still add a file while it was being stopped
+		}
 		j.mu.Lock()
 		j.done, j.err = true, err
 		j.more.Broadcast()
