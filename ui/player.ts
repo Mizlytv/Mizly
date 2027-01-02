@@ -240,7 +240,6 @@ function unload() {
   forgetLooks(); void forget(play, at); play = null; $("how").textContent = ""
 }
 function closePlayer(another?: boolean) {
-  if (!another) endEars()
   session++
   document.querySelector<HTMLDialogElement>("dialog.pop")?.close()
   const {at, length} = place()
@@ -248,7 +247,7 @@ function closePlayer(another?: boolean) {
   if (!another) gaveUp.clear()
   unload(); unprepare()
   if (!another) { grow(); queue = []; together_ = ""; leading = false; speed = video.defaultPlaybackRate = 1 }
-  box.hidden = true; beat(false); document.body.classList.remove("watching"); coming = null; if (!another) tellSystem(); if (!another && document.fullscreenElement) document.exitFullscreen().catch(() => {})
+  box.hidden = true; if (!another) restEars(); beat(false); document.body.classList.remove("watching"); coming = null; if (!another) tellSystem(); if (!another && document.fullscreenElement) document.exitFullscreen().catch(() => {})
   if (!another) { if (behind?.isConnected && document.activeElement === document.body) behind.focus({preventScroll: true}); behind = null }
 }
 
@@ -643,7 +642,8 @@ const MENUS: Record<"audio" | "subs" | "episodes" | "chapters" | "quality" | "mo
     ...(room ? [] : [{title: "Sleep timer", sub: sleepSays(), act: sleepMenu}]),
     {title: "Playback stats", sub: prefs.stats ? "On" : "Off", act: () => { setPref("stats", !prefs.stats); measure() }},
     ...(document.pictureInPictureEnabled && !APP && !OWN ? [{title: "Picture in picture", sub: "A small window on top of everything", act: () => (document.pictureInPictureElement ? document.exitPictureInPicture() : video.requestPictureInPicture()).catch(() => toast("That doesn't work with this video"))}] : []),
-    ...(watching && !trailer && mayListen ? [{title: "Listen on a phone", sub: ears?.people ? plural(ears.people, "phone is listening", "phones are listening") : "Hear the audio in your headphones, in your own language", act: () => void earsMenu()}] : []),
+    ...(watching && !trailer && !room && mayListen ? [{title: "Use a phone as a remote", sub: ears?.remotes ? plural(ears.remotes, "phone is connected", "phones are connected") : "Scan a code, without an app", act: () => void earsMenu(true)}] : []),
+    ...(watching && !trailer && mayListen && prefs.listen ? [{title: "Listen on a phone", sub: ears?.people ? plural(ears.people, "phone is listening", "phones are listening") : "Hear the audio in your headphones, in your own language", act: () => void earsMenu(false)}] : []),
     ...(watching && !room && !me?.kids ? [{title: "Watch together", sub: "Start a room for this title", act: () => { const {item, source} = watching!; closePlayer(); together(item, {audio: source.audio ?? null, sub: source.sub ?? null}).catch(e => toast(reason(e))) }}] : []),
     ...(watching?.item.kind === "episode" ? [{title: "Go to show", act: () => { const {item} = watching!; location.hash = itemLink({server: item.server, id: item.poster}) }}] : []),
   ])}

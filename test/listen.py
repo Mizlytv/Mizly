@@ -49,7 +49,7 @@ try:
         def near(ms=80):m,most=apart(6);return abs(m)<ms and most<ms*2
         tv.goto(at);tv.click('text=Jellyfin');tv.wait_for_selector('main form');[tv.fill(f'main form input >> nth={n}',v) for n,v in enumerate(['127.0.0.1:8961','x','pw'])];tv.click('main form button.main');tv.click('text=Use the default settings')
         tv.click('section .row .card >> nth=0');tv.click('.hero .main');until('the film plays',lambda:js('video.currentTime>1'))
-        js('MENUS.more()');tv.click('dialog.pop button:has-text("Listen on a phone")');tv.wait_for_selector('.scanning svg.qr');url=js('ears.url');ok('a code, and the film goes on',js('!video.paused'),re.sub(r'[\d.]+:\d+/listen/.*','…',url));picture(tv,'listen-code')
+        js('MENUS.more()');ok('not there by itself',tv.locator('dialog.pop button:has-text("Listen on a phone")').count()==0 and tv.locator('dialog.pop button:has-text("Use a phone as a remote")').count()==1);js("document.querySelector('dialog.pop').close(),setPref('listen',true),MENUS.more()");tv.click('dialog.pop button:has-text("Listen on a phone")');tv.wait_for_selector('.scanning svg.qr');url=js('ears.url');ok('a code, and the film goes on',js('!video.paused'),re.sub(r'[\d.]+:\d+/listen/.*','…',url));picture(tv,'listen-code')
         phone.goto(url);phone.wait_for_selector('text=Escuchar');ok('the phone speaks its own language',phone.locator('#listening h1').inner_text().startswith('Harbor Lights'));ok('two soundtracks to choose from',phone.locator('#listening .group button').count()==2);picture(phone,'listen-phone')
         until('the TV sees it',lambda:tv.locator('.scanning [role=status]').inner_text().startswith('1 phone'))
         phone.tap('#listening .main');until('sound',lambda:ear('!listenTest().paused&&listenTest().ready>2'));until('in step',near,20);phone.wait_for_timeout(4000);m,most=apart(40);ok('stays in step',abs(m)<40 and most<100,f'{m:.0f} ms apart, {most:.0f} at most')
@@ -62,6 +62,17 @@ try:
         door=re.match(r'https?://[^/]+',url)[0];ok('nothing else through that door',[answers(door+p) for p in('/','/index.html','/api/home','/api/version','/listen/wrong/x/where','/play/wrong/x')]==[404]*6,[answers(door+p) for p in('/','/index.html','/api/home','/api/version','/listen/wrong/x/where','/play/wrong/x')])
         js("getItem(home.rows[0].items[0].server,'Df2').then(i=>openPlayer(titleOf(i),{server:i.server,id:i.id},20,i)),0");until('follows to the next film',lambda:'Paper Moons' in phone.locator('#listening h1').inner_text(),15);until('with its sound',lambda:ear('!listenTest().paused&&listenTest().at>20&&listenTest().at<60'),15);until('in step there too',near,20);picture(phone,'listen-on')
         js('closePlayer(),0');until('over with the film',lambda:'terminó' in phone.inner_text('#listening'),5);ok('and the door is closed',answers(url)==0)
+        # The other code: a phone as the remote, which stays for the next film
+        START="(n=>getItem(home.rows[0].items[0].server,n).then(i=>openPlayer(titleOf(i),{server:i.server,id:i.id},20,i)).then(()=>0))"
+        js(START+"('Df1')");until('another film plays',lambda:js('!video.paused&&video.currentTime>20'));js('MENUS.more()');tv.click('dialog.pop button:has-text("Use a phone as a remote")');tv.wait_for_selector('.scanning svg.qr');steer=js('ears.steer');picture(tv,'remote-code')
+        phone.goto(steer);phone.wait_for_selector('.remote .keys');until('the TV sees the remote',lambda:tv.locator('.scanning [role=status]').inner_text().startswith('1 phone'));until('with its place',lambda:phone.locator('.scrub span').first.inner_text()>='0:20');picture(phone,'remote-phone');js("document.querySelector('dialog.pop').close(),0")
+        phone.tap('.keys .big');until('pauses it',lambda:js('video.paused'),3);phone.tap('.keys .big');until('plays it',lambda:js('!video.paused'),3)
+        was=js('video.currentTime');phone.tap('.keys .round >> nth=2');until('30 seconds on',lambda:js('video.currentTime')>was+28,3)
+        ear("(r=>{r.value='.3';r.dispatchEvent(new Event('change'))})(document.querySelector('.loud input'))");until('quieter',lambda:js('video.volume')<.4,3)
+        phone.select_option('.remote select >> nth=0','2');until('another soundtrack',lambda:js('watching.source.audio')=='2',5);phone.select_option('.remote select >> nth=1','3');until('subtitles',lambda:js('watching.source.sub')=='3',5)
+        ok('a remote gets no sound',urllib.request.urlopen(urllib.request.Request(steer+'/now')).status==200 and answers(steer+'/x/sound')in(404,405))
+        phone.tap('.remote>button');until('stops it',lambda:js("$('player').hidden"),3);until('and waits',lambda:'No se está reproduciendo' in phone.inner_text('#listening'),4);picture(phone,'remote-rest')
+        js(START+"('Df2')");until('back with the next film',lambda:'Paper Moons' in phone.locator('#listening h1').inner_text(),8);js('endEars(),closePlayer(),0');until('until it is ended',lambda:'terminó' in phone.inner_text('#listening'),5)
 finally:
     for x in runs:x.send_signal(signal.SIGKILL)
     shutil.rmtree(T,ignore_errors=True)

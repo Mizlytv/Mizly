@@ -1195,6 +1195,7 @@ const SETTINGS: Record<string, () => Page | Promise<Page>> = {
       ...wordOptions(),
       option("Skip intros automatically", "When your server has intro markers. Not in Watch together", flip("skipIntro")),
       option("Skip credits automatically", "Jumps to the next scene or episode", flip("skipCredits")),
+      ...(mayListen ? [option("Listen on a phone", "Adds it to the player's menu, for your own language or your own volume", flip("listen"))] : []),
       option("Ask if you're still watching", "Before the next episode, when nobody touched anything for 2 hours", flip("stillThere", true)),
       option("Next episode", "How long the countdown lasts", number("nextIn", 10, [[0, "Immediately"], ...[5, 10, 15, 30].map((n): [number, string] => [n, `${n} seconds`]), [-1, "Don't play automatically"]])),
       ...(mayNight() ? [option("Night mode", "Quieter loud scenes, clearer voices", flip("night"))] : [])),

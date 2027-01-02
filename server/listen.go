@@ -2,6 +2,7 @@ package main
 
 // Listen along: the film plays on a TV or a computer, and a phone plays only its sound, in a language of its own.
 // The player here leads and says where it is. A phone scans a code, needs no app and no sign-in, and gets this one film's sound for as long as it plays.
+// With another code a phone is the remote of this player instead. That one stays between films.
 
 import (
 	"context"
@@ -22,11 +23,16 @@ import (
 const (
 	mostEars  = 8                // phones on one film
 	quietEars = 30 * time.Second // after this long without a word from the player, it's over
+	mostRest  = time.Hour        // how long a remote waits for the next film
 	earsKbps  = 500              // the smallest picture a media server makes, because few can send a film's sound alone
 )
 
 type listening struct {
 	key, user string
+	steer     string // the key for a remote, which may also tell the player what to do
+	orders    chan object
+	rested    time.Time // since when nothing plays, or zero
+	now       playerNow
 	on        Adapter
 	item      *Item
 	file      string // which of several files of the title
@@ -38,8 +44,16 @@ type listening struct {
 	ears      map[string]*ear
 }
 
+// playerNow is what a remote shows besides the place.
+type playerNow struct {
+	Length, Volume float64
+	Audio, Sub     string
+	Back, Ahead    int
+}
+
 // ear is one phone.
 type ear struct {
+	steers  bool
 	changed chan struct{}
 	play    *Play
 	hub     string // its key there
@@ -65,11 +79,25 @@ func (l *listening) tell() { // call with mu held
 	}
 }
 
-// view is all a phone hears about the film: nothing about the media server it's on.
-func (l *listening) view() object {
-	tracks := []object{}
-	for _, t := range l.item.Audio {
-		tracks = append(tracks, object{"id": t.ID, "label": t.Label, "lang": t.Lang, "default": t.Default})
+// view is all a phone hears about the film: nothing about the media server it's on. nil means it's over.
+func (l *listening) view(steers bool) object {
+	if !l.rested.IsZero() {
+		if steers {
+			return object{"idle": true, "step": l.step, "now": earNow()}
+		}
+		return nil
+	}
+	list := func(all []Track) []object {
+		out := []object{}
+		for _, t := range all {
+			out = append(out, object{"id": t.ID, "label": t.Label, "lang": t.Lang, "default": t.Default})
+		}
+		return out
+	}
+	tracks := list(l.item.Audio)
+	if steers {
+		return object{"title": titleOf(l.item), "step": l.step, "at": l.at, "when": l.when, "now": earNow(), "paused": l.paused, "rate": l.rate, "tracks": tracks, "subs": list(l.item.Subs),
+			"length": l.now.Length, "volume": l.now.Volume, "audio": l.now.Audio, "sub": l.now.Sub, "back": l.now.Back, "ahead": l.now.Ahead}
 	}
 	return object{"title": titleOf(l.item), "step": l.step, "at": l.at, "when": l.when, "now": earNow(), "paused": l.paused, "rate": l.rate, "tracks": tracks}
 }
@@ -79,7 +107,8 @@ func (a *App) listen(w http.ResponseWriter, r *http.Request, u *User) (any, erro
 	var d struct {
 		Key, Server, ID, File string
 		At, When, Rate        float64
-		Paused, Over          bool
+		Paused, Over, Idle    bool
+		playerNow
 	}
 	if err := read(w, r, &d); err != nil {
 		return nil, err
@@ -101,6 +130,19 @@ func (a *App) listen(w http.ResponseWriter, r *http.Request, u *User) (any, erro
 	if d.Key != "" && l == nil {
 		return object{"over": true}, nil
 	}
+	if d.Idle && l != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if l.heard = time.Now(); l.rested.IsZero() {
+			l.rested = time.Now()
+			l.step++
+			for _, e := range l.ears {
+				a.quiet(e)
+			}
+			l.tell()
+		}
+		return object{"key": l.key, "url": a.earsURL("listen", l.key), "steer": a.earsURL("remote", l.steer), "people": 0, "remotes": l.count(true), "now": earNow()}, nil
+	}
 	if !(d.At >= 0) || !(d.Rate >= .25 && d.Rate <= 8) {
 		return nil, userError("Bad request")
 	}
@@ -120,7 +162,7 @@ func (a *App) listen(w http.ResponseWriter, r *http.Request, u *User) (any, erro
 			log.Print("no way in for phones: ", err)
 			return nil, userError("Phones can't reach this device. Check that it's on your home network")
 		}
-		l = &listening{key: strings.ToLower(rand.Text()), user: u.ID, ears: map[string]*ear{}}
+		l = &listening{key: strings.ToLower(rand.Text()), steer: strings.ToLower(rand.Text()), orders: make(chan object, 16), user: u.ID, ears: map[string]*ear{}}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,15 +180,105 @@ func (a *App) listen(w http.ResponseWriter, r *http.Request, u *User) (any, erro
 	}
 	if item != nil {
 		l.on, l.item, l.file = on, item, d.File
+	}
+	if item != nil || !l.rested.IsZero() {
 		l.step++
 	}
+	l.rested, l.now = time.Time{}, d.playerNow
 	now := earNow()
 	if d.When <= 0 || d.When > now || d.When < now-5000 { // the first time the page doesn't know this clock yet
 		d.When = now
 	}
 	l.at, l.when, l.rate, l.paused, l.heard = d.At, d.When, d.Rate, d.Paused, time.Now()
 	l.tell()
-	return object{"key": l.key, "url": a.earsURL(l.key), "people": len(l.ears), "now": now}, nil
+	return object{"key": l.key, "url": a.earsURL("listen", l.key), "steer": a.earsURL("remote", l.steer), "people": l.count(false), "remotes": l.count(true), "now": now}, nil
+}
+
+func (l *listening) count(steers bool) (n int) { // call with mu held
+	for _, e := range l.ears {
+		if e.steers == steers {
+			n++
+		}
+	}
+	return n
+}
+
+// earOrders passes on what the remotes say, for as long as the player's page listens.
+func (a *App) earOrders(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	a.ears.mu.Lock()
+	l := a.ears.all[r.PathValue("key")]
+	a.ears.mu.Unlock()
+	if l == nil || l.user != u.ID {
+		return nil, errGone
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	out, lines := http.NewResponseController(w), json.NewEncoder(w)
+	beat := time.NewTicker(10 * time.Second)
+	defer beat.Stop()
+	for order := (object{}); ; {
+		out.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		if lines.Encode(order) != nil || out.Flush() != nil {
+			return nil, nil
+		}
+		select {
+		case order = <-l.orders:
+		case <-beat.C:
+			order = object{}
+			a.ears.mu.Lock()
+			over := a.ears.all[l.key] != l
+			a.ears.mu.Unlock()
+			if over {
+				return nil, nil
+			}
+		case <-r.Context().Done():
+			return nil, nil
+		}
+	}
+}
+
+// steer is one thing a remote wants.
+func (a *App) steer(w http.ResponseWriter, r *http.Request) (any, error) {
+	var d struct {
+		Do, Audio string
+		Sub       *string
+		At, To    float64
+	}
+	if err := read(w, r, &d); err != nil {
+		return nil, err
+	}
+	s := a.ears
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, steers := a.earsOf(r)
+	if l == nil || !steers || l.ears[r.PathValue("ear")] == nil || !l.rested.IsZero() {
+		return nil, errGone
+	}
+	has := func(all []Track, id string) bool {
+		return slices.ContainsFunc(all, func(t Track) bool { return t.ID == id })
+	}
+	order := object{"do": d.Do}
+	switch {
+	case slices.Contains([]string{"play", "pause", "seek"}, d.Do) && d.At >= 0 && d.At <= 1e6:
+		order["at"] = d.At
+	case d.Do == "volume" && d.To >= 0 && d.To <= 1:
+		order["to"] = d.To
+	case d.Do == "tracks" && has(l.item.Audio, d.Audio):
+		order["audio"] = d.Audio
+	case d.Do == "tracks" && d.Sub != nil && *d.Sub == "":
+		order["sub"] = nil
+	case d.Do == "tracks" && d.Sub != nil && has(l.item.Subs, *d.Sub):
+		order["sub"] = *d.Sub
+	case d.Do == "stop":
+	default:
+		return nil, userError("Bad request")
+	}
+	select {
+	case l.orders <- order:
+	default: // the player's page is away
+	}
+	return object{}, nil
 }
 
 // keepEars keeps the sound coming until the film is over, and ends it when the player is gone.
@@ -157,7 +289,7 @@ func (a *App) keepEars(l *listening) {
 		<-tick.C
 		s := a.ears
 		s.mu.Lock()
-		gone, over := s.all[l.key] != l, time.Since(l.heard) > quietEars
+		gone, over := s.all[l.key] != l, time.Since(l.heard) > quietEars || !l.rested.IsZero() && time.Since(l.rested) > mostRest
 		plays := []*Play{}
 		for _, e := range l.ears {
 			if e.play != nil {
@@ -220,26 +352,36 @@ func (a *App) quiet(e *ear) {
 
 // ---------- phones
 
-func (a *App) earsOf(r *http.Request) *listening { // call with mu held
-	return a.ears.all[r.PathValue("key")]
+// earsOf finds what a phone has the key of, and whether that's the key of a remote. Call with mu held.
+func (a *App) earsOf(r *http.Request) (l *listening, steers bool) {
+	key := r.PathValue("key")
+	if strings.HasPrefix(r.URL.Path, "/remote/") {
+		for _, l := range a.ears.all {
+			if l.steer == key {
+				return l, true
+			}
+		}
+		return nil, true
+	}
+	return a.ears.all[key], false
 }
 
 // hearWhere keeps telling a phone where the film is.
 func (a *App) hearWhere(w http.ResponseWriter, r *http.Request) {
 	s, id := a.ears, r.PathValue("ear")
 	s.mu.Lock()
-	l := a.earsOf(r)
-	if l == nil || !validID.MatchString(id) || l.ears[id] == nil && len(l.ears) >= mostEars {
-		full := l != nil
+	l, steers := a.earsOf(r)
+	if l == nil || !validID.MatchString(id) || l.ears[id] != nil && l.ears[id].steers != steers || l.ears[id] == nil && len(l.ears) >= mostEars {
+		full := l != nil && len(l.ears) >= mostEars
 		s.mu.Unlock()
 		if full {
-			reply(w, 429, object{"error": "Too many phones are listening"})
+			reply(w, 429, object{"error": "Too many phones are connected"})
 		} else {
 			reply(w, 404, object{"error": "This film is over"})
 		}
 		return
 	}
-	e := &ear{changed: make(chan struct{}, 1)}
+	e := &ear{steers: steers, changed: make(chan struct{}, 1)}
 	if old := l.ears[id]; old != nil { // it lost its connection, and goes on with the same sound
 		e.play, e.hub, old.play = old.play, old.hub, nil
 	}
@@ -265,7 +407,7 @@ func (a *App) hearWhere(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		var say object
 		if s.all[l.key] == l && l.ears[id] == e {
-			say = l.view()
+			say = l.view(steers)
 		}
 		s.mu.Unlock()
 		out.SetWriteDeadline(time.Now().Add(15 * time.Second))
@@ -293,8 +435,8 @@ func (a *App) hearSound(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	s, id := a.ears, r.PathValue("ear")
 	s.mu.Lock()
-	l := a.earsOf(r)
-	if l == nil || l.ears[id] == nil {
+	l, steers := a.earsOf(r)
+	if l == nil || steers || l.ears[id] == nil || !l.rested.IsZero() {
 		s.mu.Unlock()
 		return nil, errGone
 	}
@@ -346,9 +488,9 @@ func (a *App) openEars() error {
 }
 
 // earsURL is what the code says. On a server it starts from the address that the page knows. Call with mu held.
-func (a *App) earsURL(key string) string {
+func (a *App) earsURL(what, key string) string {
 	if a.local == nil || a.ears.door == nil {
-		return "/listen/" + key
+		return "/" + what + "/" + key
 	}
 	all := ownIPs()
 	ip := all[0]
@@ -358,7 +500,7 @@ func (a *App) earsURL(key string) string {
 		}
 		c.Close()
 	}
-	return fmt.Sprintf("http://%s:%d/listen/%s", ip, a.ears.door.Addr().(*net.TCPAddr).Port, key)
+	return fmt.Sprintf("http://%s:%d/%s/%s", ip, a.ears.door.Addr().(*net.TCPAddr).Port, what, key)
 }
 
 var earsFiles = []string{"/listen.js", "/style.css", "/lang.txt", "/icon.svg", "/font.woff2"}
@@ -367,7 +509,7 @@ var earsFiles = []string{"/listen.js", "/style.css", "/lang.txt", "/icon.svg", "
 func (a *App) earsDoor(w http.ResponseWriter, r *http.Request) {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	ip, path := net.ParseIP(host), r.URL.Path
-	may := strings.HasPrefix(path, "/listen/") || r.Method == "GET" && (slices.Contains(earsFiles, path) || strings.HasPrefix(path, "/lib/hls-"))
+	may := strings.HasPrefix(path, "/listen/") || strings.HasPrefix(path, "/remote/") || r.Method == "GET" && (slices.Contains(earsFiles, path) || strings.HasPrefix(path, "/lib/hls-"))
 	if key, ok := strings.CutPrefix(path, "/play/"); ok && r.Method == "GET" {
 		key, _, _ = strings.Cut(key, "/")
 		a.ears.mu.Lock()
@@ -392,11 +534,15 @@ func (a *App) earsRoutes(mux *http.ServeMux) {
 	}
 	a.ears = &listens{all: map[string]*listening{}}
 	mux.Handle("POST /api/listen", a.member(a.listen))
-	mux.HandleFunc("GET /listen/{key}", func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = "/listen.html"
-		mux.ServeHTTP(w, r)
-	})
-	mux.Handle("GET /listen/{key}/now", handler(func(http.ResponseWriter, *http.Request) (any, error) { return object{"now": earNow()}, nil }))
-	mux.HandleFunc("GET /listen/{key}/{ear}/where", a.hearWhere)
+	mux.Handle("GET /api/listen/{key}/orders", a.member(a.earOrders))
+	for _, what := range []string{"/listen", "/remote"} {
+		mux.HandleFunc("GET "+what+"/{key}", func(w http.ResponseWriter, r *http.Request) {
+			r.URL.Path = "/listen.html"
+			mux.ServeHTTP(w, r)
+		})
+		mux.Handle("GET "+what+"/{key}/now", handler(func(http.ResponseWriter, *http.Request) (any, error) { return object{"now": earNow()}, nil }))
+		mux.HandleFunc("GET "+what+"/{key}/{ear}/where", a.hearWhere)
+	}
+	mux.Handle("POST /remote/{key}/{ear}/do", handler(a.steer))
 	mux.Handle("POST /listen/{key}/{ear}/sound", handler(a.hearSound))
 }

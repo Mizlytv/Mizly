@@ -111,3 +111,68 @@ func TestListen(t *testing.T) {
 		t.Errorf("the media server was told %s", s)
 	}
 }
+
+// On the website a phone that scanned the other code is the remote of that player, without a sign-in. The code for the sound can't steer.
+func TestRemote(t *testing.T) {
+	w := newWorld(t)
+	film := object{"server": "J", "id": "e1", "at": 40, "rate": 1, "length": 120, "volume": .5, "audio": "1"}
+	var got struct {
+		Key, URL, Steer string
+		Remotes         int
+	}
+	w.json("member", "/api/listen", film, &got)
+	if !strings.HasPrefix(got.Steer, "/remote/") || !strings.HasPrefix(got.URL, "/listen/") || strings.Contains(got.Steer, got.Key) {
+		t.Fatalf("%+v", got)
+	}
+	open := func(path, cookie string) func() string {
+		r, _ := http.NewRequestWithContext(t.Context(), "GET", w.base+path, nil)
+		r.Header.Set("Cookie", cookie)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil || res.StatusCode != 200 {
+			t.Fatal(path, res, err)
+		}
+		t.Cleanup(func() { res.Body.Close() })
+		lines := bufio.NewScanner(res.Body)
+		return func() string { lines.Scan(); return lines.Text() }
+	}
+	w.call("", 401, "/api/listen/"+got.Key+"/orders", nil)
+	w.call("", 404, got.Steer+"/ear1/do", object{"do": "pause", "at": 1}) // nobody there yet
+	where := open(got.Steer+"/ear1/where", "")
+	if first := where(); !strings.Contains(first, `"length":120`) || !strings.Contains(first, `"volume":0.5`) || !strings.Contains(first, `"audio":"1"`) || strings.Contains(first, "http") {
+		t.Error(first)
+	}
+	orders := open("/api/listen/"+got.Key+"/orders", "who=member")
+	orders() // that it's there
+	for _, c := range []struct {
+		code int
+		body object
+		want string
+	}{
+		{200, object{"do": "pause", "at": 41}, `{"at":41,"do":"pause"}`},
+		{200, object{"do": "volume", "to": .2}, `{"do":"volume","to":0.2}`},
+		{200, object{"do": "tracks", "sub": "3"}, `{"do":"tracks","sub":"3"}`},
+		{200, object{"do": "tracks", "sub": ""}, `{"do":"tracks","sub":null}`},
+		{200, object{"do": "stop"}, `{"do":"stop"}`},
+		{400, object{"do": "tracks", "audio": "99"}, ""},
+		{400, object{"do": "volume", "to": 9}, ""},
+		{400, object{"do": "open"}, ""},
+	} {
+		w.call("", c.code, got.Steer+"/ear1/do", c.body)
+		if c.want != "" {
+			if line := orders(); line != c.want {
+				t.Errorf("%v: %s", c.body, line)
+			}
+		}
+	}
+	w.call("", 404, "/remote/"+got.Key+"/ear1/do", object{"do": "stop"})
+	w.json("member", "/api/listen", object{"key": got.Key, "idle": true}, &got)
+	if line := where(); got.Remotes != 1 || !strings.Contains(line, `"idle":true`) {
+		t.Error(got, line)
+	}
+	w.call("", 404, got.Steer+"/ear1/do", object{"do": "stop"})
+	film["key"] = got.Key
+	w.json("member", "/api/listen", film, &got)
+	if line := where(); !strings.Contains(line, `"title"`) {
+		t.Error(line)
+	}
+}

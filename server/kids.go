@@ -143,12 +143,12 @@ func (k *forKids) Play(ctx context.Context, w Want) (*Play, error) {
 func kidsMay(r *http.Request) bool {
 	switch r.URL.Path {
 	case "/api/home", "/api/search", "/api/library", "/api/genres", "/api/more", "/api/item", "/api/watched", "/api/mark", "/api/pictures", "/poster", "/api/play", "/api/version",
-		"/api/prefs", "/api/renew", "/api/devices/events", "/api/devices/state", "/api/devices/do", "/api/cast", "/api/cast/found", "/api/cast/play", "/api/cast/do", "/api/downloads/hold":
+		"/api/prefs", "/api/renew", "/api/devices/events", "/api/devices/state", "/api/devices/do", "/api/cast", "/api/cast/found", "/api/cast/play", "/api/cast/do", "/api/downloads/hold", "/api/listen":
 		return true
 	case "/api/connections", "/api/subs", "/api/seerr", "/api/calendar", "/api/downloads":
 		return r.Method == "GET"
 	}
-	return r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/downloads/")
+	return r.Method == "GET" && (strings.HasPrefix(r.URL.Path, "/api/downloads/") || strings.HasPrefix(r.URL.Path, "/api/listen/"))
 }
 
 // ---------- the profile
