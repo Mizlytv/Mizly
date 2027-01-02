@@ -58,7 +58,7 @@ async function speak() {
     const all = line.split("|"), from = all[0].trim(), words = all[at]
     if (!from || !words) continue
     if (!from.includes("{}")) exact.set(from, words)
-    else loose.push([new RegExp("^" + from.split("{}").map(p => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("(.*?)") + "$", "s"), words, from.replaceAll("{}", "").length])
+    else loose.push([new RegExp("^" + from.split("{}").map(p => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("(.*?)").replace(/^\(\.\*\?\)(?= (hr|min)\b)/, "(\\d+)") + "$", "s")   /* a time starts with a number, and "Resume, 1 hr 36 min left" is more than a time */, words, from.replaceAll("{}", "").length])
   }
   loose.sort((a, b) => b[2] - a[2])   // the one that says most goes first
   speaking = to; document.documentElement.lang = to
