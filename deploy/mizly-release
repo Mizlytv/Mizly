@@ -125,17 +125,19 @@ if [ "${1:-}" = new ]; then
   printf '[req]\ndistinguished_name=d\nx509_extensions=e\n[d]\n[e]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=codeSigning\n' >"$T/conf"
   openssl req -x509 -config "$T/conf" -CA tizen-developer-ca.cer -CAkey tizen-developer-ca-privatekey.pem -passin file:"$T/ca" -newkey rsa:2048 -nodes -sha512 -days 3650 -subj /CN=Mizly -keyout "$T/key" -out "$T/cert"
   openssl verify -CAfile tizen-developer-ca.cer -partial_chain "$T/cert"
-  # the tools' Java only reads the older kind of file
-  openssl pkcs12 -export -name usercertificate -inkey "$T/key" -in "$T/cert" -certfile tizen-developer-ca.cer -passout file:/work/pass -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1 -out /work/author.p12; exit
+  openssl pkcs12 -export -name usercertificate -inkey "$T/key" -in "$T/cert" -certfile tizen-developer-ca.cer -passout file:/work/pass -out /work/author.p12; exit
 fi
-P=$(cat /work/pass) TIZEN=$HOME/tizen-studio/tools/ide/bin/tizen PROFILES=$HOME/tizen-studio-data/profile/profiles.xml
-"$TIZEN" security-profiles add -n Mizly -a /work/author.p12 -p "$P" >/dev/null
+TIZEN=$HOME/tizen-studio/tools/ide/bin/tizen PROFILES=$HOME/tizen-studio-data/profile/profiles.xml
+# The tools take a password that looks like base64 for a scrambled one, and can't read newer kinds of files. So they get a copy that they understand, which is gone with this box.
+openssl pkcs12 -legacy -in /work/author.p12 -passin file:/work/pass -nodes -out "$T/all"
+openssl pkcs12 -export -name usercertificate -in "$T/all" -passout pass:only-in-this-box -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1 -out "$T/author.p12"
+"$TIZEN" security-profiles add -n Mizly -a "$T/author.p12" -p only-in-this-box >/dev/null
 # The tools keep passwords in a store that only a desktop has. They also take them as they are.
 python3 -I - "$PROFILES" <<'PY'
 import sys, xml.etree.ElementTree as X
 f = X.parse(sys.argv[1])
 for p in f.iter("profileitem"):
-    if p.get("distributor") == "0": p.set("password", open("/work/pass").read().rstrip("\n"))
+    if p.get("distributor") == "0": p.set("password", "only-in-this-box")
     elif p.get("distributor") == "1": p.set("password", "tizenpkcs12passfordsigner")   # the public one that comes with the tools, which the store expects
 f.write(sys.argv[1], encoding="UTF-8", xml_declaration=True)
 PY
