@@ -117,9 +117,9 @@ async function findPictures() {
   mayLook().then(may => { if (may) for (const h of Object.values(homes)) HOME?.home(h) })   // looks ahead, so nobody waits for it when a film starts
   await Promise.all(Object.entries(all).map(async ([server, sizes]) => { if (await reachable(sizes[""])) pictures[server] = sizes }))
 }
-let picturesOf = "", finding: Promise<void> | null = null
+let picturesOf = "", finding: Promise<void> | null = null, ahead_: Promise<void> | null = null   // ahead_: asked for before it was known who this is
 /** Once per person, and again after their servers changed. */
-const knowPictures = () => { if (me && picturesOf !== me.id) { picturesOf = me.id; finding = findPictures() } return finding }
+const knowPictures = () => { if (me && picturesOf !== me.id) { picturesOf = me.id; finding = ahead_ ?? findPictures(); ahead_ = null } return finding }
 // A browser draws a broken picture where one didn't come. Here it's only empty, until another try brings it.
 for (const how of ["error", "load"]) document.addEventListener(how, e => { if (e.target instanceof HTMLImageElement) e.target.classList.toggle("none", how === "error") }, true)
 function showPicture(img: HTMLImageElement, server: string, id: string, size = "") {
@@ -503,10 +503,15 @@ function inParts(shown: [string, string, Icon][], groups: Library[][], folds: bo
 }
 let mayCalendar = false   // an older app has none
 /** Who is here and what they like. Quick, because no media server is asked. */
+let asking: Promise<User | undefined> | null = null
+/** Who is signed in. Those that ask at the same time share one answer. */
+const whoIsIt = () => asking ??= api<{user: User} | null>("/api/auth/get-session").then(d => d?.user).finally(() => { asking = null })
 async function loadMe() {
-  me = (await api<{user: User} | null>("/api/auth/get-session"))?.user
+  const theirs = api<Prefs | null>("/api/prefs").catch((e: unknown) => ({wrong: e}))   // at the same time, because a server far away takes its time for each question
+  me = await whoIsIt()
   if (!me) throw failure("Sign in first", 401)
-  const mine = await api<Prefs | null>("/api/prefs")
+  const mine = await theirs
+  if (mine && "wrong" in mine) throw mine.wrong
   prefs = {...!replaces && mine, ...turned}   // a change may still be on its way
   applyPrefs()
   const links: [string, string, Icon][] = me.kids ? [["", "Home", "home"], ["lib", "Libraries", "library"], ["search", "Search", "search"], ["settings", "Profiles", "people"]]
@@ -698,21 +703,24 @@ async function titlePage(server: string, id: string, season?: string, kind?: str
 }
 const pages: Record<string, (...args: string[]) => Page | Promise<Page>> = {
   async ""() {
-    me = (await api<{user: User} | null>("/api/auth/get-session"))?.user
-    let old: Kept | null = null
+    if (!me) ahead_ ??= findPictures()
+    let old: Kept | null = null, now: Kept | undefined
     try { old = JSON.parse(store.get("home")!) } catch {}
-    if (me) await Promise.race([knowPictures(), new Promise(ok => setTimeout(ok, 400))])
-    if (!me || !old || old.user !== me.id || !old.page.rows.length) return homePage(await freshHome())
+    const fresh = freshHome(); fresh.then(k => { now = k }, () => {})   // all of it at once, for servers far away
+    me = await whoIsIt()
+    if (!me) ahead_ = null
+    else await Promise.race([knowPictures(), new Promise(ok => setTimeout(ok, 400))])
+    if (!me || !old || old.user !== me.id || !old.page.rows.length || now?.page.rows.length) return homePage(now ?? await fresh)
     home ??= old.page; drawSide()
     const mine = visit, was = JSON.stringify(old)
     // The new page takes over only while nobody has started using this one. Otherwise it waits for the next visit.
     const began = performance.now()
-    freshHome().then(async now => {
+    const first = await homePage(old)
+    return () => { first?.(); fresh.then(async now => {
       if (!now.page.rows.length && now.page.errors.length && now.page.errors.every(e => !e.expired && !e.at)) { if (mine === visit) toast("Can't reach your servers. This may be out of date"); return }
       const paint = JSON.stringify(now) !== was && await homePage(now)
       if (paint && mine === visit && usedAt < began && $("player").hidden) gently(paint)
-    }).catch(e => { if (mine === visit) e instanceof Failure && e.status === 401 ? login() : toast("Can't reach Mizly. This may be out of date") })
-    return homePage(old)
+    }).catch(e => { if (mine === visit) e instanceof Failure && e.status === 401 ? login() : toast("Can't reach Mizly. This may be out of date") }) }
   },
   async lib(server, id, kind) {
     await wantHome()

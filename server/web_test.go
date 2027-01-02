@@ -90,3 +90,14 @@ func TestLanguages(t *testing.T) {
 		t.Error(columns, len(seen))
 	}
 }
+
+func TestOneLanguage(t *testing.T) {
+	site := website(fstest.MapFS{"lang.txt": {Data: []byte("# what\nen|es|fr\n\nHome|Inicio|Accueil\nOnly English\nPlay|Reproducir\n")}})
+	for ask, want := range map[string]string{"?to=fr": "en|fr\nHome|Accueil\n", "?to=es": "en|es\nHome|Inicio\nPlay|Reproducir\n", "?to=xx": "# what\nen|es|fr\n\nHome|Inicio|Accueil\nOnly English\nPlay|Reproducir\n"} {
+		w := httptest.NewRecorder()
+		site.ServeHTTP(w, httptest.NewRequest("GET", "/lang.txt"+ask, nil))
+		if w.Body.String() != want {
+			t.Errorf("%s: %q", ask, w.Body)
+		}
+	}
+}
