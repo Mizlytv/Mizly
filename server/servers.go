@@ -33,6 +33,7 @@ type Want struct {
 	ID, Audio, Sub, Device string
 	Kbps                   int       // 0 for the original, whatever its size
 	Can                    []string  // formats the browser said it plays, on top of H.264 with AAC or MP3 in MP4. "nothing" means it couldn't play the file itself
+	File                   string    // one of several files of a title, or "" for the first
 	Draw                   bool      // the browser draws text subtitles itself
 	Extra                  bool      // a trailer: nobody goes on with one later
 	On                     string    // which of Mizly's apps asks: a key of screens
@@ -150,6 +151,7 @@ type Subtitles struct {
 	URL    string
 	Stream int      // which stream of a whole video file, or -1 for a file that is only subtitles
 	Styled bool     // already in the ASS format, so its styling is kept as is
+	Lang   string   // for files that don't say which letters they use
 	Fonts  []string // where the server offers the file's fonts; a whole video file brings its own
 }
 
@@ -281,6 +283,34 @@ type Item struct {
 	Wrote    []string  `json:"wrote,omitempty"`
 	Tagline  string    `json:"tagline,omitempty"`
 	Trailer  *Trailer  `json:"trailer,omitempty"`
+	Versions []Version `json:"versions,omitempty"` // when there are several files of it
+	Version  string    `json:"version,omitempty"`  // which one this is about, if it isn't the first
+}
+
+// Version is one of several files of a title. Plex counts them, and the others give each a name of its own.
+type Version struct {
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Kbps   int    `json:"kbps"`
+}
+
+type fileKey struct{}
+
+// aboutFile asks about one of several files of a title.
+func aboutFile(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, fileKey{}, id)
+}
+
+// inFront puts the wanted one in front, where everything looks. Without such a one it all stays as it is.
+func inFront[T any](all []T, is func(int, T) bool) ([]T, int) {
+	for n, one := range all {
+		if is(n, one) {
+			return append([]T{one}, slices.Delete(slices.Clone(all), n, n+1)...), n
+		}
+	}
+	return all, 0
 }
 
 // Score is what others think of a title, as the media server knows it.
@@ -648,8 +678,16 @@ func episodeCode(season, episode *int) string {
 	return fmt.Sprintf("S%d E%d", *season, *episode)
 }
 
+// resumeAt is where to go on. Past the end, as when the file was replaced by a shorter one, it starts over.
+func resumeAt(at, length float64) float64 {
+	if length > 0 && at >= length {
+		return 0
+	}
+	return at
+}
+
 func year(y int) string {
-	if y == 0 {
+	if y <= 0 {
 		return ""
 	}
 	return strconv.Itoa(y)
@@ -744,6 +782,7 @@ func (m plexItem) scores() (out []Score) {
 type plexMedia struct {
 	Bitrate, Width, Height                          int
 	Container, VideoCodec, AudioCodec, VideoProfile string
+	Title                                           string // such as "Extended", where somebody gave it one
 	Part                                            []struct {
 		ID      json.Number
 		Key     string
@@ -1112,7 +1151,7 @@ func (p *Plex) Item(ctx context.Context, id string) (*Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &Item{Card: plexCard(m), Overview: m.Summary, Resume: m.ViewOffset / 1000, Length: m.Duration / 1000, Rated: m.ContentRating, Year: m.Year, Episodes: []Episode{}, Audio: []Track{}, Subs: []Track{}, Chapters: []Chapter{}, Marks: []Mark{}}
+	out := &Item{Card: plexCard(m), Overview: m.Summary, Resume: resumeAt(m.ViewOffset/1000, m.Duration/1000), Length: m.Duration / 1000, Rated: m.ContentRating, Year: m.Year, Episodes: []Episode{}, Audio: []Track{}, Subs: []Track{}, Chapters: []Chapter{}, Marks: []Mark{}}
 	for _, c := range m.Chapter {
 		out.Chapters = append(out.Chapters, Chapter{c.Tag, c.StartTimeOffset / 1000})
 	}
@@ -1160,6 +1199,16 @@ func (p *Plex) Item(ctx context.Context, id string) (*Item, error) {
 			out.Episodes = append(out.Episodes, Episode{e.RatingKey, e.ParentIndex, e.Index, e.Title, e.ParentRatingKey, e.ViewCount > 0, percent(e.ViewOffset, e.Duration)})
 		}
 		return out, nil
+	}
+	if len(m.Media) > 1 {
+		for n, f := range m.Media {
+			out.Versions = append(out.Versions, Version{strconv.Itoa(n), f.Title, f.Width, f.Height, f.Bitrate})
+		}
+		file, _ := ctx.Value(fileKey{}).(string)
+		var n int
+		if m.Media, n = inFront(m.Media, func(n int, _ plexMedia) bool { return strconv.Itoa(n) == file }); n > 0 {
+			out.Version = file
+		}
 	}
 	if len(m.Media) > 0 && len(m.Media[0].Part) > 0 {
 		f := m.Media[0]
@@ -1228,7 +1277,7 @@ const plexTranscode = "/video/:/transcode/universal/"
 func (p *Plex) allows(ctx context.Context, w Want) (ok bool, why, asked string) {
 	const any = "container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)"
 	q := url.Values{
-		"path": {"/library/metadata/" + w.ID}, "mediaIndex": {"0"}, "partIndex": {"0"}, "protocol": {"http"}, "directPlay": {"1"}, "directStream": {"0"},
+		"path": {"/library/metadata/" + w.ID}, "mediaIndex": {cmp.Or(w.File, "0")}, "partIndex": {"0"}, "protocol": {"http"}, "directPlay": {"1"}, "directStream": {"0"},
 		"X-Plex-Client-Profile-Name": {"Generic"}, // what can be played is already settled, so this takes anything
 		"X-Plex-Client-Profile-Extra": {"add-direct-play-profile(type=videoProfile&protocol=http&" + any + "+add-direct-play-profile(type=videoProfile&protocol=mp4&" + any +
 			"+add-direct-play-profile(type=subtitleProfile&container=*&subtitleCodec=*)+add-settings(DirectPlayStreamSelection=true)"},
@@ -1250,6 +1299,10 @@ func (p *Plex) Play(ctx context.Context, w Want) (*Play, error) {
 	m, err := p.metadata(ctx, w.ID)
 	if err != nil {
 		return nil, err
+	}
+	var n int
+	if m.Media, n = inFront(m.Media, func(n int, _ plexMedia) bool { return strconv.Itoa(n) == w.File }); n == 0 {
+		w.File = ""
 	}
 	if len(m.Media) == 0 || len(m.Media[0].Part) == 0 {
 		return nil, userError("The server found nothing playable")
@@ -1273,7 +1326,7 @@ func (p *Plex) Play(ctx context.Context, w Want) (*Play, error) {
 				}
 			case t.StreamType == 3 && t.Key != "": // a file of its own next to the video
 				if id == w.Sub {
-					play.Subs = &Subtitles{URL: p.URL + t.Key, Stream: -1, Styled: t.Codec == "ass" || t.Codec == "ssa"}
+					play.Subs = &Subtitles{URL: p.URL + t.Key, Stream: -1, Styled: t.Codec == "ass" || t.Codec == "ssa", Lang: t.LanguageCode}
 				}
 			case t.StreamType == 3:
 				texts++
@@ -1378,7 +1431,7 @@ func (p *Plex) Play(ctx context.Context, w Want) (*Play, error) {
 	}
 	_, session := whoAndPlay(w.Device)
 	q := url.Values{
-		"path": {"/library/metadata/" + w.ID}, "mediaIndex": {"0"}, "partIndex": {"0"}, "protocol": {"hls"}, "fastSeek": {"1"},
+		"path": {"/library/metadata/" + w.ID}, "mediaIndex": {cmp.Or(w.File, "0")}, "partIndex": {"0"}, "protocol": {"hls"}, "fastSeek": {"1"},
 		"directPlay": {"0"}, "directStream": {"1"}, "directStreamAudio": {"1"}, "subtitles": {"none"},
 		"videoBitrate": {strconv.Itoa(kbps)}, "maxVideoBitrate": {strconv.Itoa(kbps)}, "videoQuality": {"99"}, "videoResolution": {size}, "hasMDE": {"1"}, "transcodeSessionId": {session}, "session": {session}, // the names before and after Plex documented them
 		"X-Plex-Client-Profile-Extra": {extra},
@@ -1496,6 +1549,7 @@ type embyItem struct {
 	Genres, Taglines               []string
 	ID                             string `json:"Id"`
 	Type, Name, SeriesName         string
+	LocationType                   string
 	SeriesID                       string `json:"SeriesId"`
 	Overview                       string
 	ProductionYear                 int
@@ -1528,6 +1582,7 @@ type embySource struct {
 		DeliveryURL string `json:"DeliveryUrl"`
 	}
 	ID                                                  string `json:"Id"`
+	Name                                                string
 	Container                                           string
 	Size                                                int64
 	Bitrate                                             int
@@ -1726,6 +1781,16 @@ func (e *EmbyFamily) Libraries(ctx context.Context) ([]Library, error) {
 			out = append(out, Library{ID: f.ID, Title: f.Name, Kind: "movie"})
 		case "tvshows":
 			out = append(out, Library{ID: f.ID, Title: f.Name, Kind: "show"})
+		case "", "mixed": // movies and shows in one: here it's one of each, for what it has
+			for _, kind := range []string{"movie", "show"} {
+				some, err := e.list(ctx, url.Values{"ParentId": {f.ID}, "IncludeItemTypes": {pickKind(kind, "Movie", "Series")}, "Limit": {"1"}})
+				if err != nil && !errors.As(err, new(statusError)) { // one odd library doesn't take the others with it
+					return nil, err
+				}
+				if len(some) > 0 {
+					out = append(out, Library{ID: f.ID, Title: f.Name, Kind: kind})
+				}
+			}
 		}
 	}
 	return out, err
@@ -1821,6 +1886,19 @@ func (e *EmbyFamily) Search(ctx context.Context, text string) ([]Card, error) {
 }
 
 func (e *EmbyFamily) Item(ctx context.Context, id string) (*Item, error) {
+	// Together with the film, because a server far away takes its time for each question.
+	parts := sync.OnceValue(func() []Mark { return e.parts(ctx, id) })
+	show := sync.OnceValues(func() (struct{ Items []embyItem }, error) {
+		var page struct{ Items []embyItem }
+		err := e.get(ctx, "/Shows/"+id+"/Episodes", url.Values{}, &page)
+		page.Items = slices.DeleteFunc(page.Items, func(i embyItem) bool { return i.LocationType == "Virtual" }) // known, but there's no file
+		return page, err
+	})
+	if ctx.Value(showKey{}) != nil {
+		go show()
+	} else if e.Type == "jellyfin" {
+		go parts()
+	}
 	var page struct{ Items []embyItem }
 	if err := e.get(ctx, "/Items", url.Values{"Ids": {id}, "Fields": {"Overview,MediaSources,MediaStreams,Chapters,ProviderIds,People,Genres,Taglines,RemoteTrailers,LocalTrailerCount,OfficialRating,CommunityRating,CriticRating"}}, &page); err != nil {
 		return nil, err
@@ -1829,7 +1907,7 @@ func (e *EmbyFamily) Item(ctx context.Context, id string) (*Item, error) {
 		return nil, statusError(404)
 	}
 	i := page.Items[0]
-	out := &Item{Card: embyCard(i), Overview: i.Overview, Resume: i.UserData.PlaybackPositionTicks / 1e7, Length: i.RunTimeTicks / 1e7, Rated: i.OfficialRating, Year: i.ProductionYear, Episodes: []Episode{}, Audio: []Track{}, Subs: []Track{}, Chapters: []Chapter{}, Marks: []Mark{}}
+	out := &Item{Card: embyCard(i), Overview: i.Overview, Resume: resumeAt(i.UserData.PlaybackPositionTicks/1e7, i.RunTimeTicks/1e7), Length: i.RunTimeTicks / 1e7, Rated: i.OfficialRating, Year: i.ProductionYear, Episodes: []Episode{}, Audio: []Track{}, Subs: []Track{}, Chapters: []Chapter{}, Marks: []Mark{}}
 	for _, p := range i.People[:min(len(i.People), 30)] {
 		one := Someone{Name: p.Name, Role: cmp.Or(p.Role, p.Type)}
 		if p.PrimaryImageTag != "" && validID.MatchString(p.ID) {
@@ -1856,17 +1934,33 @@ func (e *EmbyFamily) Item(ctx context.Context, id string) (*Item, error) {
 	}
 	var wait sync.WaitGroup // all at once, because each is a question of its own
 	wait.Go(func() { out.Trailer = e.trailer(ctx, i) })
-	wait.Go(func() { e.chapters(ctx, out, i) })
+	wait.Go(func() { e.chapters(out, i, parts) })
 	defer wait.Wait()
 	if out.Kind == "show" {
-		page.Items = nil
-		if err := e.get(ctx, "/Shows/"+id+"/Episodes", url.Values{}, &page); err != nil {
+		all, err := show()
+		if err != nil {
 			return nil, err
 		}
-		for _, x := range page.Items {
+		for _, x := range all.Items {
 			out.Episodes = append(out.Episodes, Episode{x.ID, x.ParentIndexNumber, x.IndexNumber, x.Name, x.SeasonID, x.UserData.Played, percent(x.UserData.PlayedPercentage, 100)})
 		}
 		return out, nil
+	}
+	if len(i.MediaSources) > 1 {
+		for _, s := range i.MediaSources {
+			v := Version{ID: s.ID, Name: s.Name, Kbps: s.Bitrate / 1000}
+			for _, t := range s.MediaStreams {
+				if t.Type == "Video" && v.Width == 0 {
+					v.Width, v.Height = t.Width, t.Height
+				}
+			}
+			out.Versions = append(out.Versions, v)
+		}
+		file, _ := ctx.Value(fileKey{}).(string)
+		var n int
+		if i.MediaSources, n = inFront(i.MediaSources, func(_ int, s embySource) bool { return s.ID == file }); n > 0 {
+			out.Version = file
+		}
 	}
 	if len(i.MediaSources) > 0 {
 		source := i.MediaSources[0]
@@ -1928,7 +2022,7 @@ func (e *EmbyFamily) trailer(ctx context.Context, i embyItem) *Trailer {
 }
 
 // chapters fills in the chapters and the parts to skip. Emby mixes the two; Jellyfin 10.10 and newer keeps the parts apart.
-func (e *EmbyFamily) chapters(ctx context.Context, out *Item, i embyItem) {
+func (e *EmbyFamily) chapters(out *Item, i embyItem, parts func() []Mark) {
 	from := -1.
 	for _, c := range i.Chapters {
 		at := c.StartPositionTicks / 1e7
@@ -1945,9 +2039,12 @@ func (e *EmbyFamily) chapters(ctx context.Context, out *Item, i embyItem) {
 			out.Chapters = append(out.Chapters, Chapter{c.Name, at})
 		}
 	}
-	if e.Type != "jellyfin" || out.Kind == "show" {
-		return
+	if e.Type == "jellyfin" && out.Kind != "show" {
+		out.Marks = append(out.Marks, parts()...)
 	}
+}
+
+func (e *EmbyFamily) parts(ctx context.Context, id string) (out []Mark) {
 	var parts struct {
 		Items []struct {
 			Type                 string
@@ -1956,14 +2053,15 @@ func (e *EmbyFamily) chapters(ctx context.Context, out *Item, i embyItem) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if e.get(ctx, "/MediaSegments/"+out.ID, url.Values{}, &parts) != nil {
+	if e.get(ctx, "/MediaSegments/"+id, url.Values{}, &parts) != nil {
 		return // older servers don't have them
 	}
 	for _, p := range parts.Items {
-		if kind := map[string]string{"Intro": "intro", "Outro": "credits"}[p.Type]; kind != "" {
-			out.Marks = append(out.Marks, Mark{kind, p.StartTicks / 1e7, p.EndTicks / 1e7})
+		if kind := map[string]string{"Recap": "recap", "Intro": "intro", "Outro": "credits"}[p.Type]; kind != "" {
+			out = append(out, Mark{kind, p.StartTicks / 1e7, p.EndTicks / 1e7})
 		}
 	}
+	return
 }
 
 func (e *EmbyFamily) Picture(id, size string) string {
@@ -2004,6 +2102,9 @@ func (e *EmbyFamily) Play(ctx context.Context, w Want) (*Play, error) {
 		profile["SubtitleProfiles"] = subs
 	}
 	body := object{"UserId": e.UserID, "DeviceProfile": profile, "MaxStreamingBitrate": e.bitrate(w), "AutoOpenLiveStream": true, "SubtitleStreamIndex": -1}
+	if w.File != "" {
+		body["MediaSourceId"] = w.File
+	}
 	sub := -1
 	for name, value := range map[string]string{"AudioStreamIndex": w.Audio, "SubtitleStreamIndex": w.Sub} {
 		if value == "" {
@@ -2029,6 +2130,7 @@ func (e *EmbyFamily) Play(ctx context.Context, w Want) (*Play, error) {
 	if len(info.MediaSources) == 0 {
 		return nil, userError("The server found nothing playable")
 	}
+	info.MediaSources, _ = inFront(info.MediaSources, func(_ int, s embySource) bool { return s.ID == w.File })
 	source := info.MediaSources[0]
 	play := &Play{Session: info.PlaySessionID, kbps: source.Bitrate / 1000}
 	for _, t := range source.MediaStreams {

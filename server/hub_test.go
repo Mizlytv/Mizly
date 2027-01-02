@@ -39,7 +39,7 @@ const token = "tok-secret"
 
 var video = bytes.Repeat([]byte("0123456789abcdef"), 640)
 
-const jfItem = `{"Id":"e1","Type":"Episode","Name":"Pilot","SeriesName":"Show","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":2,"RunTimeTicks":200,"UserData":{"PlayedPercentage":50,"PlaybackPositionTicks":70000000},
+const jfItem = `{"Id":"e1","Type":"Episode","Name":"Pilot","SeriesName":"Show","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":2,"RunTimeTicks":1200000000,"UserData":{"PlayedPercentage":50,"PlaybackPositionTicks":70000000},
 "MediaSources":[{"Id":"e1","DefaultAudioStreamIndex":1,"MediaStreams":[{"Type":"Audio","Index":1,"DisplayTitle":"Japanese"},{"Type":"Subtitle","Index":3,"Language":"eng","DisplayTitle":"English"}]}]}`
 
 func plexFilm(id, container string) string { return plexVideo(id, container, "h264", 8, 9000) }
@@ -57,7 +57,7 @@ func jellyfin() map[string]string {
 		"/Users/u1/Views":           `{"Items":[{"Name":"Anime","Id":"lib1","CollectionType":"tvshows"}]}`,
 		"/UserItems/Resume":         `{"Items":[]}`,
 		"/Users/u1/Items/Resume":    `{"Items":[` + jfItem + `]}`,
-		"/Sessions":                 `[{"UserName":"ann","Client":"Web","NowPlayingItem":` + jfItem + `,"PlayState":{"PositionTicks":50,"IsPaused":true}},{"UserName":"idle"}]`,
+		"/Sessions":                 `[{"UserName":"ann","Client":"Web","NowPlayingItem":` + jfItem + `,"PlayState":{"PositionTicks":300000000,"IsPaused":true}},{"UserName":"idle"}]`,
 		"/Items":                    `{"Items":[` + jfItem + `]}`,
 		"/Items/e1/Images/Primary":  "poster",
 		"/Items/e1/Images/Backdrop": "wide",
@@ -292,7 +292,7 @@ func TestBrowsing(t *testing.T) {
 	}
 	var item Item
 	w.json("member", "/api/item?server=J&id=e1", nil, &item)
-	if !item.Audio[0].Default || item.Subs[0] != (Track{ID: "3", Label: "English", Lang: "eng"}) || item.Episodes == nil || item.Resume != 7 || item.Length != 0.00002 {
+	if !item.Audio[0].Default || item.Subs[0] != (Track{ID: "3", Label: "English", Lang: "eng"}) || item.Episodes == nil || item.Resume != 7 || item.Length != 120 {
 		t.Errorf("%+v", item)
 	}
 	var list struct{ Items []Watching }
@@ -2085,7 +2085,7 @@ func TestAtOnce(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/LocalTrailers"):
 			io.WriteString(w, `[{"Id":"t1"}]`)
 		case strings.HasSuffix(r.URL.Path, "/Episodes"):
-			io.WriteString(w, `{"Items":[{"Id":"e1","Name":"One"}]}`)
+			io.WriteString(w, `{"Items":[{"Id":"e1","Name":"One"},{"Id":"e2","Name":"Not out yet","LocationType":"Virtual"}]}`)
 		default:
 			io.WriteString(w, `{"Items":[{"Id":"s1","Type":"Series","Name":"Nice","LocalTrailerCount":1}]}`)
 		}

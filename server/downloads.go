@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -41,6 +42,7 @@ type download struct {
 	Have       int64  `json:"have"`
 	Size       int64  `json:"size"`
 	File       string `json:"file"`
+	Version    string `json:"version,omitempty"` // which of several files of the title it is
 	// Inside is where each track is within the file, counted from 1 for each kind. Beside are subtitles that are files of their own.
 	Inside map[string]int        `json:"inside"`
 	Beside map[string]besideFile `json:"beside"`
@@ -61,6 +63,7 @@ type shelf struct {
 	wake   chan struct{}
 	stop   context.CancelFunc // ends the one that's loading
 	now    string             // which that is
+	held   bool               // nothing loads, because this is mobile data. The page knows that, and says it each time it opens
 	// The shows whose new episodes come by themselves.
 	follows []*follow
 }
@@ -184,6 +187,15 @@ func (d *download) plays(audio, sub string) bool {
 	return (audio == "" || d.Inside[audio] > 0) && (sub == "" || beside || d.Inside[sub] > 0)
 }
 
+func (d *download) lang(sub string) string {
+	for _, t := range d.Item.Subs {
+		if t.ID == sub {
+			return t.Lang
+		}
+	}
+	return ""
+}
+
 func (o *onDevice) Play(_ context.Context, w Want) (*Play, error) {
 	d := o.d
 	play := &Play{Entry: "/" + d.Key + "/" + d.File, How: "original"}
@@ -199,7 +211,7 @@ func (o *onDevice) Play(_ context.Context, w Want) (*Play, error) {
 		}
 		play.Pick.Sub = d.Inside[w.Sub]
 		if one, ok := d.Beside[w.Sub]; ok && exists(o.s.path(d, one.File)) {
-			play.Subs = &Subtitles{URL: "http://device/" + d.Key + "/" + one.File, Stream: -1, Styled: one.Styled}
+			play.Subs = &Subtitles{URL: "http://device/" + d.Key + "/" + one.File, Stream: -1, Styled: one.Styled, Lang: d.lang(w.Sub)}
 		}
 	}
 	return play, nil
@@ -237,7 +249,7 @@ func (a *App) tellPlaces(ctx context.Context) {
 		err := on.Remember(ctx, &Play{on: on, item: d.Item.ID, Device: "mizly"}, at, "stop")
 		cancel()
 		silent[d.Server] = err != nil && !errors.As(err, new(statusError)) // the next one would only wait as long
-		if err == nil && at.At >= at.Length*countsFrom {                   // seen without internet
+		if err == nil && at.Length > 0 && at.At >= at.Length*countsFrom {  // seen without internet
 			a.trackersOf(d.User).tell("watched", 0, watchedOn{on, d.Item.ID})
 		}
 		s.mu.Lock()
@@ -352,6 +364,9 @@ func (a *App) keepLoading(ctx context.Context) {
 				continue
 			}
 			left++
+			if s.held {
+				continue
+			}
 			if until := away[d.Server].until; until.After(time.Now()) {
 				if until.Before(soon) {
 					soon = until
@@ -362,6 +377,9 @@ func (a *App) keepLoading(ctx context.Context) {
 		}
 		if at < 0 {
 			s.now = ""
+			if s.held {
+				left = 0 // Android needn't keep the app going for it
+			}
 			s.mu.Unlock()
 			working(left)
 			select {
@@ -395,7 +413,9 @@ func (a *App) keepLoading(ctx context.Context) {
 		default: // out of reach for now, so it goes on later
 			d.State, d.Why = "waiting", explain(err)
 		}
-		if !gone {
+		if gone {
+			os.RemoveAll(filepath.Join(s.folder, d.Key)) // Windows keeps a file that's being written
+		} else {
 			s.keep(d)
 		}
 		if d.Have > had || d.State != "waiting" {
@@ -505,12 +525,14 @@ func (a *App) load(ctx context.Context, d *download) error {
 	if d.Kbps > 0 {
 		return s.loadSmaller(ctx, on, d)
 	}
-	address, err := on.Original(ctx, d.Item.ID)
+	address, err := on.Original(aboutFile(ctx, d.Version), d.Item.ID)
 	if err != nil {
 		return err
 	}
 	return s.loadWhole(ctx, on, d, address)
 }
+
+const spare = 200 << 20 // a device that's full to the last byte no longer works well
 
 var errNoSpace = userError("There isn't enough space on this device")
 
@@ -592,7 +614,7 @@ func (s *shelf) loadWhole(ctx context.Context, on Adapter, d *download, address 
 	if kind := res.Header.Get("Content-Type"); strings.HasPrefix(kind, "text/") || strings.HasPrefix(kind, "application/json") { // a page that says something else
 		return statusError(502)
 	}
-	if _, free, ok := disk(s.folder); ok && size > 0 && size-have > free {
+	if _, free, ok := disk(s.folder); ok && size > 0 && size-have+spare > free {
 		return errNoSpace
 	}
 	s.mu.Lock()
@@ -637,7 +659,7 @@ func (s *shelf) over(d *download, f *os.File, why string) error {
 
 // loadSmaller has the media server convert it, and puts the pieces it makes behind each other. That can't go on later, so it starts over when the app was closed.
 func (s *shelf) loadSmaller(ctx context.Context, on Adapter, d *download) error {
-	play, err := on.Play(ctx, Want{User: d.User, ID: d.Item.ID, Audio: d.Audio, Sub: d.Sub, Kbps: d.Kbps, Device: "mizly-download~" + rand.Text() + ".web"})
+	play, err := on.Play(ctx, Want{User: d.User, ID: d.Item.ID, File: d.Version, Audio: d.Audio, Sub: d.Sub, Kbps: d.Kbps, Device: "mizly-download~" + rand.Text() + ".web"})
 	if err != nil {
 		return err
 	}
@@ -721,6 +743,8 @@ func (p *Plex) Original(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	file, _ := ctx.Value(fileKey{}).(string)
+	m.Media, _ = inFront(m.Media, func(n int, _ plexMedia) bool { return strconv.Itoa(n) == file })
 	if len(m.Media) == 0 || len(m.Media[0].Part) == 0 {
 		return "", userError("The server found nothing playable")
 	}
@@ -738,7 +762,13 @@ func (e *EmbyFamily) MayDownload(ctx context.Context) (bool, error) {
 	return me.Policy.EnableContentDownloading == nil || *me.Policy.EnableContentDownloading, err
 }
 
-func (e *EmbyFamily) Original(_ context.Context, id string) (string, error) {
+func (e *EmbyFamily) Original(ctx context.Context, id string) (string, error) {
+	if file, _ := ctx.Value(fileKey{}).(string); file != "" {
+		if e.Type == "emby" {
+			return e.URL + "/Items/" + id + "/Download?mediaSourceId=" + url.QueryEscape(file), nil
+		}
+		id = url.PathEscape(file) // there each file is also a title of its own
+	}
 	return e.URL + "/Items/" + id + "/Download", nil
 }
 
@@ -760,20 +790,20 @@ func (a *App) mayDownload(_ http.ResponseWriter, r *http.Request, u *User) (any,
 
 func (a *App) startDownload(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 	var d struct {
-		Server, ID, Audio, Sub string
-		Kbps                   int
+		Server, ID, Audio, Sub, File string
+		Kbps                         int
 	}
 	if err := read(w, r, &d); err != nil {
 		return nil, err
 	}
-	on, err := u.all.find(d.Server, d.ID, d.Audio, d.Sub)
+	on, err := u.all.find(d.Server, d.ID, d.Audio, d.Sub, d.File)
 	if err != nil || d.ID == "" {
 		return nil, errBadID
 	}
 	if d.Kbps != 0 && (d.Kbps < 500 || d.Kbps > 40000) {
 		return nil, errBadID
 	}
-	key, err := a.addDownload(r.Context(), u, on, d.ID, d.Kbps, d.Audio, d.Sub, false)
+	key, err := a.addDownload(aboutFile(r.Context(), d.File), u, on, d.ID, d.Kbps, d.Audio, d.Sub, false)
 	if err != nil {
 		return nil, err
 	}
@@ -797,7 +827,9 @@ func (a *App) addDownload(ctx context.Context, u *User, on Adapter, id string, k
 		return "", userError("Choose a movie or an episode")
 	}
 	i.Server, i.ServerName = on.Conn().ID, on.Conn().Name
-	one := &download{Key: fmt.Sprintf("%012x", time.Now().UnixMilli()) + strings.ToLower(rand.Text()[:8]), User: u.ID, Server: i.Server, ServerName: i.ServerName, Item: i, Rated: i.rated, Kbps: kbps, State: "waiting", Size: i.File.Size, Auto: auto,
+	version := i.Version
+	i.Versions, i.Version = nil, "" // here there's only this one
+	one := &download{Version: version, Key: fmt.Sprintf("%012x", time.Now().UnixMilli()) + strings.ToLower(rand.Text()[:8]), User: u.ID, Server: i.Server, ServerName: i.ServerName, Item: i, Rated: i.rated, Kbps: kbps, State: "waiting", Size: i.File.Size, Auto: auto,
 		Inside: map[string]int{}, Beside: map[string]besideFile{}}
 	if i.Kind == "episode" && one.Rated == "" {
 		shows := map[string]string{i.Poster: ""}
@@ -906,6 +938,24 @@ func (a *App) dropDownload(w http.ResponseWriter, r *http.Request, u *User) (any
 	return object{}, nil
 }
 
+// holdDownloads stops them all for now, or lets them go on.
+func (a *App) holdDownloads(w http.ResponseWriter, r *http.Request, _ *User) (any, error) {
+	var d struct{ Hold bool }
+	if err := read(w, r, &d); err != nil {
+		return nil, err
+	}
+	s := a.shelf
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d.Hold != s.held {
+		if s.held = d.Hold; s.held && s.stop != nil {
+			s.stop()
+		}
+		s.nudge()
+	}
+	return object{}, nil
+}
+
 func (a *App) retryDownload(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 	var d struct{ Key string }
 	if err := read(w, r, &d); err != nil {
@@ -960,6 +1010,7 @@ func (a *App) downloadRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/downloads/follow", a.member(a.followShow))
 	mux.Handle("POST /api/downloads/check", a.member(a.checkFollows))
 	mux.Handle("POST /api/downloads/drop", a.member(a.dropDownload))
+	mux.Handle("POST /api/downloads/hold", a.member(a.holdDownloads))
 	mux.Handle("POST /api/downloads/retry", a.member(a.retryDownload))
 	mux.Handle("GET /api/downloads/{key}/picture", a.member(a.downloadPicture))
 }
