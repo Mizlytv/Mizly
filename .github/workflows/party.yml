@@ -41,5 +41,6 @@ jobs:
           go install github.com/edde746/openwatchparty/relay/cmd/owp-relay@9ec02e12d69c469253d316e904339cc09f803e96
           python3 test/plex.py
           python3 test/rough.py
+          python3 test/listen.py
           RELAY=$(go env GOPATH)/bin/owp-relay python3 test/party.py
           npm ci --prefix auth && python3 test/join.py
