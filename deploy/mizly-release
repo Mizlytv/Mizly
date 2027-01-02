@@ -2,6 +2,7 @@
 # Signs what GitHub built and puts it out. Only on the owner's server, because the keys are nowhere else:
 #   sudo mizly-release setup   once: gets ready, and takes over the key that GitHub has
 #   sudo mizly-release         shows what's waiting, asks, signs it, publishes it, and updates this server too
+#   sudo mizly-release samsung new   once: makes the certificate for Samsung's store, and gets Samsung's tools. With a file instead of "new" it takes that one
 #   sudo mizly-release auto    does all of that by itself from now on, and asks under Admin in your Mizly. "auto off" stops it
 # Whoever gets into the GitHub account can change code there, but no app and no server takes it without these keys. So read what this shows before saying yes.
 set -euo pipefail
@@ -108,6 +109,76 @@ android() { # a phone or TV only installs an update that has the same signature 
   for f in "$D"/*.apk "$D"/*.aab; do put "$R" "$f"; done
   publish Mizly-android
 }
+# Samsung's store only takes a newer version with the same certificate as the one before. Its tools run in a box of their own, without a network, because they get to see it.
+samsung_box() {
+  command -v unzip >/dev/null || apt-get install -y -q unzip >/dev/null
+  docker image inspect mizly-samsung >/dev/null 2>&1 && return
+  echo "  Getting Samsung's tools. That takes a few minutes, and only the first time"; mkdir "$WORK/box"
+  cat >"$WORK/box/sign" <<'BOX'
+#!/bin/bash
+set -eEuo pipefail
+trap 'tail -n 25 "$HOME"/tizen-studio-data/cli/logs/*.log >&2' ERR   # the tools only say there what went wrong
+T=$(mktemp -d)
+if [ "${1:-}" = new ]; then
+  # Samsung's own program dates every certificate to the 1st of January 2027, so it can't make one any more
+  cd "$HOME/tizen-studio/tools/certificate-generator/certificates/developer"; sed -n 's/^PASSWD_OF_ISSUER_FOR_DEV= *//p' conf.ini | tr -d '\r' >"$T/ca"
+  printf '[req]\ndistinguished_name=d\nx509_extensions=e\n[d]\n[e]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=codeSigning\n' >"$T/conf"
+  openssl req -x509 -config "$T/conf" -CA tizen-developer-ca.cer -CAkey tizen-developer-ca-privatekey.pem -passin file:"$T/ca" -newkey rsa:2048 -nodes -sha512 -days 3650 -subj /CN=Mizly -keyout "$T/key" -out "$T/cert"
+  openssl verify -CAfile tizen-developer-ca.cer -partial_chain "$T/cert"
+  openssl pkcs12 -export -name usercertificate -inkey "$T/key" -in "$T/cert" -certfile tizen-developer-ca.cer -passout file:/work/pass -out /work/author.p12; exit
+fi
+TIZEN=$HOME/tizen-studio/tools/ide/bin/tizen PROFILES=$HOME/tizen-studio-data/profile/profiles.xml
+# The tools take a password that looks like base64 for a scrambled one, and can't read newer kinds of files. So they get a copy that they understand, which is gone with this box.
+openssl pkcs12 -legacy -in /work/author.p12 -passin file:/work/pass -nodes -out "$T/all"
+openssl pkcs12 -export -name usercertificate -in "$T/all" -passout pass:only-in-this-box -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1 -out "$T/author.p12"
+"$TIZEN" security-profiles add -n Mizly -a "$T/author.p12" -p only-in-this-box >/dev/null
+# The tools keep passwords in a store that only a desktop has. They also take them as they are.
+python3 -I - "$PROFILES" <<'PY'
+import sys, xml.etree.ElementTree as X
+f = X.parse(sys.argv[1])
+for p in f.iter("profileitem"):
+    if p.get("distributor") == "0": p.set("password", "only-in-this-box")
+    elif p.get("distributor") == "1": p.set("password", "tizenpkcs12passfordsigner")   # the public one that comes with the tools, which the store expects
+f.write(sys.argv[1], encoding="UTF-8", xml_declaration=True)
+PY
+mkdir "$T/app"; unzip -q /work/app.wgt -d "$T/app"
+"$TIZEN" package -t wgt -s Mizly -- "$T/app" </dev/null
+cp "$T/app/Mizly.wgt" /work/store.wgt
+BOX
+  # Both files are pinned, because they get to see the certificate. The second one has what Samsung's certificates come from, which ran out in the first on the 1st of January 2027.
+  cat >"$WORK/box/Dockerfile" <<'BOX'
+FROM ubuntu:22.04
+RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy ca-certificates curl default-jre-headless gettext python3 unzip zip >/dev/null && useradd -m -u 1000 tv
+USER tv
+WORKDIR /home/tv
+RUN curl -fsSL --retry 3 -o /tmp/studio https://download.tizen.org/sdk/Installer/tizen-studio_5.5/web-cli_Tizen_Studio_5.5_ubuntu-64.bin && echo "ab67baff79907f08b374e86c7cedf38dff9cc91d73548cefe07f10eee5819ecf  /tmp/studio" | sha256sum -c --quiet && chmod +x /tmp/studio && { /tmp/studio --accept-license /home/tv/tizen-studio >/tmp/log 2>&1 || { tail -20 /tmp/log; exit 1; }; } && rm /tmp/studio
+RUN curl -fsSL --retry 3 -o /tmp/certs https://download.tizen.org/sdk/tizenstudio/official/binary/certificate-generator_0.1.6_ubuntu-64.zip && echo "f7daac0c05abe9551b184ad9089f4de6eb92abd246a2d40dafa3e836d7f1fa44  /tmp/certs" | sha256sum -c --quiet && unzip -q /tmp/certs 'data/*' -d /tmp/c && cp -R /tmp/c/data/. tizen-studio/ && rm -r /tmp/certs /tmp/c
+COPY --chmod=755 sign /sign
+ENTRYPOINT ["/sign"]
+BOX
+  docker build --platform linux/amd64 -q -t mizly-samsung "$WORK/box" >"$WORK/gh" 2>&1 || { cat "$WORK/gh" >&2; die "Samsung's tools couldn't be set up"; }
+}
+samsung_run() { # folder [new]
+  chown -R 1000:1000 "$1"
+  docker run --rm --platform linux/amd64 --network none --cap-drop ALL --security-opt no-new-privileges -v "$1:/work" mizly-samsung "${@:2}" >"$WORK/gh" 2>&1 || { cat "$WORK/gh" >&2; die "Samsung's tools stopped"; }
+}
+samsung_new() { # makes $WORK/samsung.p12, and its password in $WORK/pass
+  local b=$WORK/samsung; mkdir "$b"; openssl rand -hex 16 | tee "$b/pass" >"$WORK/pass"; samsung_run "$b" new
+  [ -s "$b/author.p12" ] && [ ! -L "$b/author.p12" ] || die "Samsung's tools made no certificate"
+  install -m 600 "$b/author.p12" "$WORK/samsung.p12"; rm -rf "${b:?}"
+}
+samsung_sign() { # from to
+  samsung_box; local b=$WORK/samsung; mkdir "$b"
+  cp "$1" "$b/app.wgt"; cp "$KEYS/samsung.p12" "$b/author.p12"; cp "$KEYS/samsung.pass" "$b/pass"; samsung_run "$b"
+  [ -f "$b/store.wgt" ] && [ ! -L "$b/store.wgt" ] || die "Samsung's tools gave no file"
+  local n; for n in author-signature.xml signature1.xml; do unzip -l "$b/store.wgt" | grep -q " $n$" || die "the Samsung file has no signature"; done
+  install -m 644 "$b/store.wgt" "$2"; rm -rf "${b:?}"
+}
+samsung() { # uploading it to Samsung stays by hand
+  waiting Mizly-tv build.yml '^v[0-9.]+$' || return 0
+  local f; f=$(find "$D" -name 'Mizly-samsung-*.wgt' ! -name '*-store.wgt'); [ -f "$f" ] || die "there is no Samsung app in $TAG"
+  samsung_sign "$f" "${f%.wgt}-store.wgt"; put "$R" "${f%.wgt}-store.wgt"; publish Mizly-tv
+}
 
 # GitHub shows a secret to nobody, but its own workflow can read it. That one locks it so that only this server can open it.
 move() { # update, windows or android: gets the key from GitHub if it isn't here yet
@@ -163,6 +234,20 @@ if [ "${1:-}" = setup ]; then
   printf '\nAll the keys are here. Two things are left:\n  1. Copy %s to a USB stick or another place that is not online. Without these keys nobody gets updates any more.\n  2. Delete UPDATE_KEY, WINDOWS_KEY and ANDROID_KEY on GitHub: in each project under Settings, Secrets and variables, Actions.\n' "$KEYS"
   exit 0
 fi
+if [ "${1:-}" = samsung ]; then
+  file=${2:-}; [ "$file" = new ] || [ -f "$file" ] || die "say: sudo mizly-release samsung new. Or, if Samsung already has the app, where its certificate is: sudo mizly-release samsung /home/you/author.p12"
+  [ ! -s "$KEYS/samsung.p12" ] || die "there already is one, $KEYS/samsung.p12. Samsung takes no update without it, so this doesn't replace it"
+  if [ "$file" != new ]; then
+    printf "The password of that certificate (it doesn't show): "; { read -rs p </dev/tty; } 2>/dev/null || read -r p || true; echo; printf '%s\n' "$p" >"$WORK/pass"
+    for old in "" -legacy; do openssl pkcs12 -in "$file" -passin file:"$WORK/pass" -nokeys $old 2>/dev/null | grep -q CERTIFICATE && p=ok && break; p=; done; [ "$p" = ok ] || die "that password doesn't open it"
+  fi
+  printf 'Authorization: Bearer %s\n' "$(tr -d '[:space:]' <"$KEYS/github-token")" >"$WORK/who"
+  # this changes nothing, and GitHub only answers who may publish
+  hub -d '{"tag_name": "v0"}' "$API/repos/$OWNER/Mizly-tv/releases/generate-notes" >/dev/null 2>&1 || die "the token can't publish for TVs yet. Add Mizly-tv to its repositories at https://github.com/settings/personal-access-tokens, then run this again"
+  samsung_box; [ "$file" != new ] || { samsung_new; file=$WORK/samsung.p12; }
+  install -m 600 "$WORK/pass" "$KEYS/samsung.pass"; install -m 600 "$file" "$KEYS/samsung.p12"
+  printf '\nDone. New versions for Samsung wait under Admin from now on.\nKeep a copy of samsung.p12 and samsung.pass from %s where it is not online: Samsung takes no update without them.\n' "$KEYS"; exit 0
+fi
 if [ "${1:-}" = auto ]; then
   if [ "${2:-}" = off ]; then systemctl disable --now mizly-release.timer; rm -f "$UNITS"/mizly-release.{timer,service}; $AS rm -rf "$SHARED"; echo "It no longer runs by itself"; exit 0; fi
   tools; page || die "Mizly's own folder isn't there. Is Mizly installed on this server?"
@@ -176,5 +261,6 @@ tools; printf 'Authorization: Bearer %s\n' "$(tr -d '[:space:]' <"$KEYS/github-t
 say "Mizly and its pages"; if key new && key update; then pages; fi
 say "Mizly for Windows, Linux and Mac"; ! key windows || windows
 say "Mizly for Android"; ! key android || android
+[ ! -s "$KEYS/samsung.p12" ] || { say "Mizly for Samsung TVs"; samsung; }
 [ -z "$AUTO" ] || page || true
 if [ -n "${NEW:-}" ] && [ -x "$UPDATE" ]; then say "This server"; rm -rf "${WORK:?}"; "$UPDATE" 9>&-; fi

@@ -55,7 +55,7 @@ function machineTiles({machine: m, since, version}: Overview) {
 }
 
 type Signing = {at: number, trouble: string, waiting: {project: string, tag: string, commit: string, see: string, changes: string, agreed: boolean}[]}
-const PROJECTS: Record<string, string> = {Mizly: "Website, servers and the pages in every app", "mizly-desktop": "Windows, Mac and Linux", "Mizly-android": "Android and Fire TV"}
+const PROJECTS: Record<string, string> = {Mizly: "Website, servers and the pages in every app", "mizly-desktop": "Windows, Mac and Linux", "Mizly-android": "Android and Fire TV", "Mizly-tv": "Samsung and LG TVs"}
 /** New versions that wait for the owner. mizly-release on this server signs them after a yes. */
 function signLines(s: Signing, draw: (s: Signing) => void) {
   const late = Date.now() / 1000 - s.at > 900

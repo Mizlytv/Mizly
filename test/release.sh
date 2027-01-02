@@ -1,6 +1,6 @@
 # Signs with made-up keys on a made-up GitHub, and updates a made-up server from that. Nobody has to be root: id is a stand-in.
 set -euo pipefail
-ROOT=$(cd "$(dirname "$0")/.." && pwd) D=$(mktemp -d) H=http://127.0.0.1:8977 A=; mkdir -p "$D"/{bin,keys,known,hub/Mizly/{next,apps},hub/mizly-desktop/v9.8.7,hub/Mizly-android/v1.2.3}
+ROOT=$(cd "$(dirname "$0")/.." && pwd) D=$(mktemp -d) H=http://127.0.0.1:8977 A=; mkdir -p "$D"/{bin,keys,known,hub/Mizly/{next,apps},hub/mizly-desktop/v9.8.7,hub/Mizly-android/v1.2.3,hub/Mizly-tv/v3.2.1}
 ok() { echo "ok  $*"; }; bad() { echo "BAD $*"; cat "$D/said" 2>/dev/null; exit 1; }
 printf '#!/bin/sh\necho 0\n' >"$D/bin/id"; chmod +x "$D/bin/id"; export PATH=$D/bin:$PATH
 # The stand-in for GitHub's own program. It knows what was built from which commit, and hands over the Windows key the way move-key.yml does
@@ -52,6 +52,7 @@ class H(http.server.BaseHTTPRequestHandler):
         s.say(200,release(r,p[-1]) if p[-2]=='tags' else [release(r,t) for t in os.listdir(f'{D}/{r}') if os.path.isdir(f'{D}/{r}/{t}')])
     def do_DELETE(s):os.remove(D+s.path.replace('/asset',''));s.say(200,{})
     def do_POST(s):
+        if s.path.endswith('/Mizly-tv/releases/generate-notes'):return s.say(200 if os.path.exists(D+'/tv-token') else 403,{})
         u=urllib.parse.urlparse(s.path);b=s.body();n=D+u.path.replace('/up','')+'/'+urllib.parse.parse_qs(u.query)['name'][0]
         if os.path.exists(n):return s.say(422,{})
         open(n,'wb').write(b);s.say(201,{})
@@ -91,6 +92,18 @@ cp "$D/one" "$A/signed.txt"; ! update && grep -q older "$D/said" && ok "an older
 build three; echo changed >"$D/hub/Mizly/next/mizly-linux-x64"; ! release yes && grep -q "isn't what GitHub built" "$D/said" && ! grep -q three "$A/pages.zip" && ok "a file that somebody swapped isn't signed" || bad swapped
 build four; echo behind >"$D/hub/status"; release yes; grep -q "older than what is out" "$D/said" && ! grep -q four "$A/pages.zip" && ok "an older one that waits isn't signed" || bad behind
 echo ahead >"$D/hub/status"; cp "$D/keys/new.key" "$D/good"; cp "$D/other" "$D/keys/new.key"; release yes; grep -q "isn't the key" "$D/said" && ! grep -q four "$A/pages.zip" && ok "a key that no app knows isn't used" || bad key
+
+# Samsung: a stand-in for docker, which looks at what the box gets. The real tools are tried in Mizly-tv's own build
+cp "$D/good" "$D/keys/new.key"; V=$D/hub/Mizly-tv/v3.2.1; printf 'c%.0s' {1..40} >"$V.commit"; (cd "$D" && echo page >index.html && python3 -m zipfile -c "$V/Mizly-samsung-3.2.1.wgt" index.html && touch author-signature.xml signature1.xml && python3 -m zipfile -c store.wgt index.html author-signature.xml signature1.xml); echo lg >"$V/Mizly-lg-3.2.1.ipk"; built "$V"
+printf '#!/bin/bash\n[ "$1" = run ] || exit 0\n[[ " $* " == *" --network none "* ]] || exit 1\nfor a; do case $a in *:/work) w=${a%%:/work};; esac; done\n[ "${!#}" != new ] || { echo made >"$w/author.p12"; exit; }\ncmp -s "$w/author.p12" %s && [ "$(cat "$w/pass")" = "a b" ] && cp %s "$w/store.wgt"\n' "$D/author.p12" "$D/store.wgt" >"$D/bin/docker"; chmod +x "$D/bin/docker"; printf '#!/bin/sh\n' >"$D/bin/chown"; chmod +x "$D/bin/chown"
+openssl pkcs12 -export -inkey "$D/a" -in "$D/b" -passout "pass:a b" -out "$D/author.p12"; cert() { echo "$1" | setsid -w bash "$D/release" samsung "$D/author.p12" >"$D/said" 2>&1; }
+release yes; [ ! -e "$V.out" ] && ok "without a certificate the Samsung app waits" || bad "no certificate"
+! cert wrong && grep -q "doesn't open it" "$D/said" && [ ! -e "$D/keys/samsung.p12" ] && ok "a wrong password is refused" || bad password
+! cert "a b" && grep -q "can't publish for TVs" "$D/said" && [ ! -e "$D/keys/samsung.p12" ] && ok "so is a token that isn't for the TV app" || bad token
+touch "$D/hub/tv-token"; bash "$D/release" samsung new >"$D/said" 2>&1 && grep -qx made "$D/keys/samsung.p12" && grep -Eqx '[0-9a-f]{32}' "$D/keys/samsung.pass" && ok "it can make a certificate" || bad new
+! bash "$D/release" samsung new >"$D/said" 2>&1 && ! cert "a b" && grep -q "there already is one" "$D/said" && grep -qx made "$D/keys/samsung.p12" && ok "and never replaces one" || bad replaced
+rm "$D/keys/samsung.p12" "$D/keys/samsung.pass"; cert "a b" && [ "$(stat -c %a "$D/keys/samsung.pass" "$D/keys/samsung.p12" | sort -u)" = 600 ] && ok "the certificate is taken, and only root can read it" || bad cert
+release yes || bad "samsung stopped"; [ -e "$V.out" ] && cmp -s "$V/Mizly-samsung-3.2.1-store.wgt" "$D/store.wgt" && ok "the Samsung app is signed and out" || bad samsung
 
 # By itself: it waits for a yes on the Admin page, which is a file that Mizly writes
 cp "$D/good" "$D/keys/new.key"; printf '#!/bin/sh\necho "$@" >>%s\n' "$D/systemctl" >"$D/bin/systemctl"; chmod +x "$D/bin/systemctl"; mkdir "$D/units"
