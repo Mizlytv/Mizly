@@ -95,12 +95,14 @@ echo ahead >"$D/hub/status"; cp "$D/keys/new.key" "$D/good"; cp "$D/other" "$D/k
 
 # Samsung: a stand-in for docker, which looks at what the box gets. The real tools are tried in Mizly-tv's own build
 cp "$D/good" "$D/keys/new.key"; V=$D/hub/Mizly-tv/v3.2.1; printf 'c%.0s' {1..40} >"$V.commit"; (cd "$D" && echo page >index.html && python3 -m zipfile -c "$V/Mizly-samsung-3.2.1.wgt" index.html && touch author-signature.xml signature1.xml && python3 -m zipfile -c store.wgt index.html author-signature.xml signature1.xml); echo lg >"$V/Mizly-lg-3.2.1.ipk"; built "$V"
-printf '#!/bin/bash\n[ "$1" = run ] || exit 0\n[[ " $* " == *" --network none "* ]] || exit 1\nfor a; do case $a in *:/work) w=${a%%:/work};; esac; done\ncmp -s "$w/author.p12" %s && [ "$(cat "$w/pass")" = "a b" ] && cp %s "$w/store.wgt"\n' "$D/author.p12" "$D/store.wgt" >"$D/bin/docker"; chmod +x "$D/bin/docker"; printf '#!/bin/sh\n' >"$D/bin/chown"; chmod +x "$D/bin/chown"
+printf '#!/bin/bash\n[ "$1" = run ] || exit 0\n[[ " $* " == *" --network none "* ]] || exit 1\nfor a; do case $a in *:/work) w=${a%%:/work};; esac; done\n[ "${!#}" != new ] || { echo made >"$w/author.p12"; exit; }\ncmp -s "$w/author.p12" %s && [ "$(cat "$w/pass")" = "a b" ] && cp %s "$w/store.wgt"\n' "$D/author.p12" "$D/store.wgt" >"$D/bin/docker"; chmod +x "$D/bin/docker"; printf '#!/bin/sh\n' >"$D/bin/chown"; chmod +x "$D/bin/chown"
 openssl pkcs12 -export -inkey "$D/a" -in "$D/b" -passout "pass:a b" -out "$D/author.p12"; cert() { echo "$1" | setsid -w bash "$D/release" samsung "$D/author.p12" >"$D/said" 2>&1; }
 release yes; [ ! -e "$V.out" ] && ok "without a certificate the Samsung app waits" || bad "no certificate"
 ! cert wrong && grep -q "doesn't open it" "$D/said" && [ ! -e "$D/keys/samsung.p12" ] && ok "a wrong password is refused" || bad password
 ! cert "a b" && grep -q "can't publish for TVs" "$D/said" && [ ! -e "$D/keys/samsung.p12" ] && ok "so is a token that isn't for the TV app" || bad token
-touch "$D/hub/tv-token"; cert "a b" && [ "$(stat -c %a "$D/keys/samsung.pass" "$D/keys/samsung.p12" | sort -u)" = 600 ] && ok "the certificate is taken, and only root can read it" || bad cert
+touch "$D/hub/tv-token"; bash "$D/release" samsung new >"$D/said" 2>&1 && grep -qx made "$D/keys/samsung.p12" && grep -Eqx '[0-9a-f]{32}' "$D/keys/samsung.pass" && ok "it can make a certificate" || bad new
+! bash "$D/release" samsung new >"$D/said" 2>&1 && ! cert "a b" && grep -q "there already is one" "$D/said" && grep -qx made "$D/keys/samsung.p12" && ok "and never replaces one" || bad replaced
+rm "$D/keys/samsung.p12" "$D/keys/samsung.pass"; cert "a b" && [ "$(stat -c %a "$D/keys/samsung.pass" "$D/keys/samsung.p12" | sort -u)" = 600 ] && ok "the certificate is taken, and only root can read it" || bad cert
 release yes || bad "samsung stopped"; [ -e "$V.out" ] && cmp -s "$V/Mizly-samsung-3.2.1-store.wgt" "$D/store.wgt" && ok "the Samsung app is signed and out" || bad samsung
 
 # By itself: it waits for a yes on the Admin page, which is a file that Mizly writes

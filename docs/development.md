@@ -63,7 +63,8 @@ sudo mizly-release setup
 The setup asks for a token, and then moves the older keys over from GitHub: `.github/workflows/move-key.yml` locks it so that only this server can open it. Once it says so, make a copy
 that isn't online, and delete the three secrets on GitHub.
 
-For Samsung, put the certificate (`author.p12`) on that server once, and run `sudo mizly-release samsung author.p12`. From then on the Samsung app waits for a yes like the others. What comes out,
+For Samsung, run `sudo mizly-release samsung new` once. It makes the certificate that Samsung's store wants. If Samsung already has the app, it only takes updates with the certificate from back then:
+put that file on the server, and say where it is instead of `new`. From then on the Samsung app waits for a yes like the others. What comes out,
 `Mizly-samsung-(version)-store.wgt` in the [releases of Mizly-tv](https://github.com/Mizlytv/Mizly-tv/releases), still has to be uploaded at Samsung by hand.
 
 To try a version before everyone gets it, `deploy/mizly-try` puts a second Mizly next to the real one.
