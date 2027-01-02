@@ -101,7 +101,7 @@ func (a *App) checkFollows(w http.ResponseWriter, r *http.Request, u *User) (any
 	s.mu.Lock()
 	if d.Watched {
 		for _, d := range slices.Clone(s.all) {
-			if d.User == u.ID && d.At != nil && d.At.At > d.At.Length*.9 && s.old(d) {
+			if d.User == u.ID && d.At != nil && d.At.Length > 0 && d.At.At > d.At.Length*.9 && s.old(d) {
 				s.drop(d)
 			}
 		}

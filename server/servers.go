@@ -1549,6 +1549,7 @@ type embyItem struct {
 	Genres, Taglines               []string
 	ID                             string `json:"Id"`
 	Type, Name, SeriesName         string
+	LocationType                   string
 	SeriesID                       string `json:"SeriesId"`
 	Overview                       string
 	ProductionYear                 int
@@ -1890,6 +1891,7 @@ func (e *EmbyFamily) Item(ctx context.Context, id string) (*Item, error) {
 	show := sync.OnceValues(func() (struct{ Items []embyItem }, error) {
 		var page struct{ Items []embyItem }
 		err := e.get(ctx, "/Shows/"+id+"/Episodes", url.Values{}, &page)
+		page.Items = slices.DeleteFunc(page.Items, func(i embyItem) bool { return i.LocationType == "Virtual" }) // known, but there's no file
 		return page, err
 	})
 	if ctx.Value(showKey{}) != nil {

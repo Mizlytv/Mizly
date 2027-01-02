@@ -2085,7 +2085,7 @@ func TestAtOnce(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/LocalTrailers"):
 			io.WriteString(w, `[{"Id":"t1"}]`)
 		case strings.HasSuffix(r.URL.Path, "/Episodes"):
-			io.WriteString(w, `{"Items":[{"Id":"e1","Name":"One"}]}`)
+			io.WriteString(w, `{"Items":[{"Id":"e1","Name":"One"},{"Id":"e2","Name":"Not out yet","LocationType":"Virtual"}]}`)
 		default:
 			io.WriteString(w, `{"Items":[{"Id":"s1","Type":"Series","Name":"Nice","LocalTrailerCount":1}]}`)
 		}
