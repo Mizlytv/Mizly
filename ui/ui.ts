@@ -714,9 +714,9 @@ const pages: Record<string, (...args: string[]) => Page | Promise<Page>> = {
     }).catch(e => { if (mine === visit) e instanceof Failure && e.status === 401 ? login() : toast("Can't reach Mizly. This may be out of date") })
     return homePage(old)
   },
-  async lib(server, id) {
+  async lib(server, id, kind) {
     await wantHome()
-    const lib = home!.libraries.find(l => l.server === server && l.id === id) ?? myLibraries()[0]
+    const lib = home!.libraries.find(l => l.server === server && l.id === id && l.kind === (kind ?? l.kind)) ?? myLibraries()[0]
     if (!lib) mustReach()
     if (!lib) return () => show(el("div", {className: "empty"}, el("h1", {}, "No libraries yet"), el("a", {href: "#/connect", className: "main"}, icon("plus"), "Add a server")))
     const groups = sameName(myLibraries()), mine = groups.find(g => g.includes(lib)) ?? [lib]   // a hidden one still opens by its link
@@ -1215,7 +1215,7 @@ const SETTINGS: Record<string, () => Page | Promise<Page>> = {
   async libraries() {
     await wantHome()
     const hidden = () => prefs.hidden ?? [], names = new Map(home!.libraries.map(l => [l.server, l.serverName])), servers = allServers().sort((a, b) => turnOf(a) - turnOf(b))
-    const of = (server: string) => myLibraries(true).filter(l => l.server === server)
+    const of = (server: string) => myLibraries(true).filter((l, n, all) => l.server === server && all.findIndex(o => libraryKey(o) === libraryKey(l)) === n)   // one with movies and shows is there as both
     // The highest server's order counts first, and the others only add what it doesn't have.
     const list = (server: string) => ordered(() => of(server).map(l => ({key: libraryKey(l), title: l.title, trail:
       el("input", {type: "checkbox", role: "switch", ariaLabel: `Show ${l.title}`, checked: !hidden().includes(libraryKey(l)), onchange: e => setPref("hidden", [...hidden().filter(k => k !== libraryKey(l)), ...(e.target.checked ? [] : [libraryKey(l)])])})})),

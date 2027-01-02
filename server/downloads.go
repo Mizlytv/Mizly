@@ -187,6 +187,15 @@ func (d *download) plays(audio, sub string) bool {
 	return (audio == "" || d.Inside[audio] > 0) && (sub == "" || beside || d.Inside[sub] > 0)
 }
 
+func (d *download) lang(sub string) string {
+	for _, t := range d.Item.Subs {
+		if t.ID == sub {
+			return t.Lang
+		}
+	}
+	return ""
+}
+
 func (o *onDevice) Play(_ context.Context, w Want) (*Play, error) {
 	d := o.d
 	play := &Play{Entry: "/" + d.Key + "/" + d.File, How: "original"}
@@ -202,7 +211,7 @@ func (o *onDevice) Play(_ context.Context, w Want) (*Play, error) {
 		}
 		play.Pick.Sub = d.Inside[w.Sub]
 		if one, ok := d.Beside[w.Sub]; ok && exists(o.s.path(d, one.File)) {
-			play.Subs = &Subtitles{URL: "http://device/" + d.Key + "/" + one.File, Stream: -1, Styled: one.Styled}
+			play.Subs = &Subtitles{URL: "http://device/" + d.Key + "/" + one.File, Stream: -1, Styled: one.Styled, Lang: d.lang(w.Sub)}
 		}
 	}
 	return play, nil
@@ -240,7 +249,7 @@ func (a *App) tellPlaces(ctx context.Context) {
 		err := on.Remember(ctx, &Play{on: on, item: d.Item.ID, Device: "mizly"}, at, "stop")
 		cancel()
 		silent[d.Server] = err != nil && !errors.As(err, new(statusError)) // the next one would only wait as long
-		if err == nil && at.At >= at.Length*countsFrom {                   // seen without internet
+		if err == nil && at.Length > 0 && at.At >= at.Length*countsFrom {  // seen without internet
 			a.trackersOf(d.User).tell("watched", 0, watchedOn{on, d.Item.ID})
 		}
 		s.mu.Lock()
@@ -404,7 +413,9 @@ func (a *App) keepLoading(ctx context.Context) {
 		default: // out of reach for now, so it goes on later
 			d.State, d.Why = "waiting", explain(err)
 		}
-		if !gone {
+		if gone {
+			os.RemoveAll(filepath.Join(s.folder, d.Key)) // Windows keeps a file that's being written
+		} else {
 			s.keep(d)
 		}
 		if d.Have > had || d.State != "waiting" {
@@ -521,6 +532,8 @@ func (a *App) load(ctx context.Context, d *download) error {
 	return s.loadWhole(ctx, on, d, address)
 }
 
+const spare = 200 << 20 // a device that's full to the last byte no longer works well
+
 var errNoSpace = userError("There isn't enough space on this device")
 
 // write adds to the file, and counts.
@@ -601,7 +614,7 @@ func (s *shelf) loadWhole(ctx context.Context, on Adapter, d *download, address 
 	if kind := res.Header.Get("Content-Type"); strings.HasPrefix(kind, "text/") || strings.HasPrefix(kind, "application/json") { // a page that says something else
 		return statusError(502)
 	}
-	if _, free, ok := disk(s.folder); ok && size > 0 && size-have > free {
+	if _, free, ok := disk(s.folder); ok && size > 0 && size-have+spare > free {
 		return errNoSpace
 	}
 	s.mu.Lock()

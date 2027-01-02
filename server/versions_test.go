@@ -13,7 +13,7 @@ func TestVersions(t *testing.T) {
 	asked := ""
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/library/metadata/") {
-			w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"7","type":"movie","title":"Two","Media":[
+			w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"7","type":"movie","title":"Two","duration":60000,"viewOffset":90000,"Media":[
 				{"width":3840,"height":2160,"bitrate":50000,"videoCodec":"hevc","Part":[{"id":1,"key":"/a.mkv"}]},
 				{"width":1920,"height":1080,"bitrate":8000,"videoCodec":"h264","container":"mp4","title":"Extended","Part":[{"id":2,"key":"/b.mp4"}]}]}]}}`))
 			return
@@ -24,7 +24,7 @@ func TestVersions(t *testing.T) {
 	defer server.Close()
 	p := adapterFor(Connection{ID: "x", Type: "plex", URL: server.URL, Token: "t", Trusted: true, Own: true}).(*Plex)
 	i, err := p.Item(context.Background(), "7")
-	if err != nil || len(i.Versions) != 2 || i.Version != "" || i.File.Width != 3840 || i.Versions[1].Name != "Extended" {
+	if err != nil || i.Resume != 0 || len(i.Versions) != 2 || i.Version != "" || i.File.Width != 3840 || i.Versions[1].Name != "Extended" {
 		t.Fatalf("%v %+v", err, i)
 	}
 	if i, err = p.Item(aboutFile(context.Background(), "1"), "7"); err != nil || i.Version != "1" || i.File.Width != 1920 || i.Versions[0].Width != 3840 {
@@ -84,5 +84,29 @@ func TestDownloadVersion(t *testing.T) {
 		if got, err := on.Original(aboutFile(context.Background(), "1"), "7"); err != nil || got != server.URL+want {
 			t.Errorf("%s: %s %v", kind, got, err)
 		}
+	}
+}
+
+// A Jellyfin library can have movies and shows in one.
+func TestMixedLibrary(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case r.URL.Path == "/UserViews":
+			w.Write([]byte(`{"Items":[{"Id":"a","Name":"All"},{"Id":"b","Name":"Only shows"},{"Id":"c","Name":"Songs","CollectionType":"music"}]}`))
+		case q.Get("ParentId") == "a" || q.Get("ParentId") == "b" && q.Get("IncludeItemTypes") == "Series":
+			w.Write([]byte(`{"Items":[{"Id":"1","Type":"Movie"}]}`))
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	defer server.Close()
+	all, err := adapterFor(Connection{ID: "h", Type: "jellyfin", URL: server.URL, Token: "t", UserID: "u", Trusted: true, Own: true}).Libraries(context.Background())
+	got := ""
+	for _, l := range all {
+		got += l.ID + " " + l.Kind + ","
+	}
+	if err != nil || got != "a movie,a show,b show," {
+		t.Errorf("%s %v", got, err)
 	}
 }

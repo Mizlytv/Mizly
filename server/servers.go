@@ -151,6 +151,7 @@ type Subtitles struct {
 	URL    string
 	Stream int      // which stream of a whole video file, or -1 for a file that is only subtitles
 	Styled bool     // already in the ASS format, so its styling is kept as is
+	Lang   string   // for files that don't say which letters they use
 	Fonts  []string // where the server offers the file's fonts; a whole video file brings its own
 }
 
@@ -677,8 +678,16 @@ func episodeCode(season, episode *int) string {
 	return fmt.Sprintf("S%d E%d", *season, *episode)
 }
 
+// resumeAt is where to go on. Past the end, as when the file was replaced by a shorter one, it starts over.
+func resumeAt(at, length float64) float64 {
+	if length > 0 && at >= length {
+		return 0
+	}
+	return at
+}
+
 func year(y int) string {
-	if y == 0 {
+	if y <= 0 {
 		return ""
 	}
 	return strconv.Itoa(y)
@@ -1142,7 +1151,7 @@ func (p *Plex) Item(ctx context.Context, id string) (*Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &Item{Card: plexCard(m), Overview: m.Summary, Resume: m.ViewOffset / 1000, Length: m.Duration / 1000, Rated: m.ContentRating, Year: m.Year, Episodes: []Episode{}, Audio: []Track{}, Subs: []Track{}, Chapters: []Chapter{}, Marks: []Mark{}}
+	out := &Item{Card: plexCard(m), Overview: m.Summary, Resume: resumeAt(m.ViewOffset/1000, m.Duration/1000), Length: m.Duration / 1000, Rated: m.ContentRating, Year: m.Year, Episodes: []Episode{}, Audio: []Track{}, Subs: []Track{}, Chapters: []Chapter{}, Marks: []Mark{}}
 	for _, c := range m.Chapter {
 		out.Chapters = append(out.Chapters, Chapter{c.Tag, c.StartTimeOffset / 1000})
 	}
@@ -1317,7 +1326,7 @@ func (p *Plex) Play(ctx context.Context, w Want) (*Play, error) {
 				}
 			case t.StreamType == 3 && t.Key != "": // a file of its own next to the video
 				if id == w.Sub {
-					play.Subs = &Subtitles{URL: p.URL + t.Key, Stream: -1, Styled: t.Codec == "ass" || t.Codec == "ssa"}
+					play.Subs = &Subtitles{URL: p.URL + t.Key, Stream: -1, Styled: t.Codec == "ass" || t.Codec == "ssa", Lang: t.LanguageCode}
 				}
 			case t.StreamType == 3:
 				texts++
@@ -1771,6 +1780,16 @@ func (e *EmbyFamily) Libraries(ctx context.Context) ([]Library, error) {
 			out = append(out, Library{ID: f.ID, Title: f.Name, Kind: "movie"})
 		case "tvshows":
 			out = append(out, Library{ID: f.ID, Title: f.Name, Kind: "show"})
+		case "", "mixed": // movies and shows in one: here it's one of each, for what it has
+			for _, kind := range []string{"movie", "show"} {
+				some, err := e.list(ctx, url.Values{"ParentId": {f.ID}, "IncludeItemTypes": {pickKind(kind, "Movie", "Series")}, "Limit": {"1"}})
+				if err != nil && !errors.As(err, new(statusError)) { // one odd library doesn't take the others with it
+					return nil, err
+				}
+				if len(some) > 0 {
+					out = append(out, Library{ID: f.ID, Title: f.Name, Kind: kind})
+				}
+			}
 		}
 	}
 	return out, err
@@ -1886,7 +1905,7 @@ func (e *EmbyFamily) Item(ctx context.Context, id string) (*Item, error) {
 		return nil, statusError(404)
 	}
 	i := page.Items[0]
-	out := &Item{Card: embyCard(i), Overview: i.Overview, Resume: i.UserData.PlaybackPositionTicks / 1e7, Length: i.RunTimeTicks / 1e7, Rated: i.OfficialRating, Year: i.ProductionYear, Episodes: []Episode{}, Audio: []Track{}, Subs: []Track{}, Chapters: []Chapter{}, Marks: []Mark{}}
+	out := &Item{Card: embyCard(i), Overview: i.Overview, Resume: resumeAt(i.UserData.PlaybackPositionTicks/1e7, i.RunTimeTicks/1e7), Length: i.RunTimeTicks / 1e7, Rated: i.OfficialRating, Year: i.ProductionYear, Episodes: []Episode{}, Audio: []Track{}, Subs: []Track{}, Chapters: []Chapter{}, Marks: []Mark{}}
 	for _, p := range i.People[:min(len(i.People), 30)] {
 		one := Someone{Name: p.Name, Role: cmp.Or(p.Role, p.Type)}
 		if p.PrimaryImageTag != "" && validID.MatchString(p.ID) {

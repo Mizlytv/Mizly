@@ -27,10 +27,10 @@ main.addEventListener("pointerover", e => {
 })
 // What's in the menu is asked for while somebody is on their way to it.
 const onTheWay = (e: Event) => {
-  const [, name, server, id] = (e.target as Element).closest<HTMLAnchorElement>("a")?.hash.split("/") ?? []
+  const [, name, server, id, kind] = (e.target as Element).closest<HTMLAnchorElement>("a")?.hash.split("/") ?? []
   if (name === "watchlist") soon("/api/watchlist").catch(() => {})
   if (name !== "lib" || !home) return
-  const all = myLibraries(), lib = all.find(l => l.server === server && l.id === decodeURIComponent(id ?? "")) ?? all[0], mine = lib && sameName(all).find(g => g.includes(lib))
+  const all = myLibraries(), lib = all.find(l => l.server === server && l.id === decodeURIComponent(id ?? "") && l.kind === (kind ?? l.kind)) ?? all[0], mine = lib && sameName(all).find(g => g.includes(lib))
   if (mine) { genresOf(mine).catch(() => {}); readLibraries(mine, looks.get(lib.kind + " " + libraryName(lib)) ?? {sort: "", genre: "", unseen: false}).read().catch(() => {}) }
 }
 for (const how of ["pointerover", "pointerdown", "focusin"]) $("side").addEventListener(how, onTheWay)
