@@ -45,7 +45,7 @@ Raise `level` in `server/pages.go` when pages start to need something new from t
 
 The keys that apps and servers trust are only in `/root/mizly-keys` on the owner's server, not on GitHub. So whoever gets into the account can change the code,
 but no app and no server takes it. `sudo mizly-release` there updates that server too. It shows every change since the last time, checks that GitHub built each file from exactly that commit,
-asks, signs and publishes: the pages and programs for the apps, the version for servers, the Windows app and the Android apps.
+asks, signs and publishes: the pages and programs for the apps, the version for servers, the Windows app, the Android apps, and the Samsung app once it has that certificate.
 
 `sudo mizly-release auto` lets that run by itself. Every minute it looks for a new version, which then waits under Admin in the Mizly on that server. Once the owner agrees there, it signs, publishes
 and updates that server. A yes counts for exactly one commit. `sudo mizly-release auto off` stops it. To get a version out, somebody needs the GitHub account and the owner's account in that Mizly.
@@ -62,6 +62,9 @@ sudo mizly-release setup
 
 The setup asks for a token, and then moves the older keys over from GitHub: `.github/workflows/move-key.yml` locks it so that only this server can open it. Once it says so, make a copy
 that isn't online, and delete the three secrets on GitHub.
+
+For Samsung, put the certificate (`author.p12`) on that server once, and run `sudo mizly-release samsung author.p12`. From then on the Samsung app waits for a yes like the others. What comes out,
+`Mizly-samsung-(version)-store.wgt` in the [releases of Mizly-tv](https://github.com/Mizlytv/Mizly-tv/releases), still has to be uploaded at Samsung by hand.
 
 To try a version before everyone gets it, `deploy/mizly-try` puts a second Mizly next to the real one.
 
