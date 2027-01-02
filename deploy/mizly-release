@@ -116,7 +116,8 @@ samsung_box() {
   echo "  Getting Samsung's tools. That takes a few minutes, and only the first time"; mkdir "$WORK/box"
   cat >"$WORK/box/sign" <<'BOX'
 #!/bin/bash
-set -euo pipefail
+set -eEuo pipefail
+trap 'tail -n 25 "$HOME"/tizen-studio-data/cli/logs/*.log >&2' ERR   # the tools only say there what went wrong
 T=$(mktemp -d) P=$(cat /work/pass) TIZEN=$HOME/tizen-studio/tools/ide/bin/tizen PROFILES=$HOME/tizen-studio-data/profile/profiles.xml
 "$TIZEN" security-profiles add -n Mizly -a /work/author.p12 -p "$P" >/dev/null
 # The tools keep passwords in a store that only a desktop has. They also take them as they are.
