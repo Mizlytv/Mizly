@@ -238,10 +238,9 @@ func (a *App) begin(ctx context.Context, c *casting, at float64) error {
 	a.letGo(c)
 	c.want.Can, c.want.Draw = c.tv.can(c.plain), false
 	c.want.About = url.Values{"name": {short(c.tv.Name, 40)}}.Encode()
-	if c.plain && c.want.Kbps == 0 {
-		c.want.Kbps = 8000 // 1080p, which every TV shows
-	}
-	_, play, err := a.hub.StartPlay(ctx, c.on, c.want)
+	want := c.want
+	want.Kbps = c.kbps()
+	_, play, err := a.hub.StartPlay(ctx, c.on, want)
 	if err != nil {
 		return err
 	}
@@ -481,6 +480,7 @@ func (a *App) follow(ctx context.Context, c *casting) {
 			if err == nil {
 				a.letGo(c)
 				told = time.Time{}
+				c.plain = c.plain && sameFormat(c.item, next) // another kind of file may well play as it is
 				c.item, c.want.ID, c.now, began = next, next.ID, tvState{volume: now.volume, loading: true}, time.Now()
 				err = a.begin(ctx, c, 0)
 			}
@@ -507,6 +507,19 @@ func (a *App) follow(ctx context.Context, c *casting) {
 			return
 		}
 	}
+}
+
+// kbps is what to ask for: the original unless someone chose less, or 1080p, which every TV shows, once this one couldn't play it.
+func (c *casting) kbps() int {
+	if c.plain && c.want.Kbps == 0 {
+		return 8000
+	}
+	return c.want.Kbps
+}
+
+// sameFormat says whether a TV that can't show one of them can't show the other either.
+func sameFormat(a, b *Item) bool {
+	return a.File != nil && b.File != nil && a.File.Container == b.File.Container && a.File.Video == b.File.Video && a.File.Range == b.File.Range
 }
 
 // keepPlay keeps a play from being forgotten while a TV has it.
@@ -543,6 +556,7 @@ func (c *casting) next(ctx context.Context) (*Item, error) {
 		}
 		return ""
 	}
+	c.want.File = next.Version
 	c.want.Audio, c.want.Sub = like(c.want.Audio, c.item.Audio, next.Audio), like(c.want.Sub, c.item.Subs, next.Subs)
 	return next, nil
 }
@@ -657,7 +671,7 @@ func (a *App) castList(_ http.ResponseWriter, r *http.Request, u *User) (any, er
 				}
 			}
 		}
-		state := object{"server": i.Server, "id": i.ID, "title": titleOf(i), "poster": i.Poster, "at": c.place(), "length": c.now.length, "paused": c.now.paused || c.now.loading, "rate": 1, "volume": c.now.volume, "quality": c.want.Kbps,
+		state := object{"server": i.Server, "id": i.ID, "title": titleOf(i), "poster": i.Poster, "at": c.place(), "length": c.now.length, "paused": c.now.paused || c.now.loading, "rate": 1, "volume": c.now.volume, "quality": c.kbps(),
 			"audio": audio, "sub": nil, "sounds": list(i.Audio, 20), "texts": list(i.Subs, 60), "group": "", "lead": false, "loading": c.now.loading}
 		if c.want.Sub != "" {
 			state["sub"] = c.want.Sub
@@ -680,7 +694,7 @@ func (a *App) castPlay(w http.ResponseWriter, r *http.Request, u *User) (any, er
 	if err := read(w, r, &d); err != nil {
 		return nil, err
 	}
-	on, err := u.all.find(d.Server, d.ID, d.Audio, d.Sub)
+	on, err := u.all.find(d.Server, d.ID, d.Audio, d.Sub, d.File)
 	if err != nil || d.ID == "" || !(d.At >= 0) {
 		return nil, errBadID
 	}
@@ -692,7 +706,7 @@ func (a *App) castPlay(w http.ResponseWriter, r *http.Request, u *User) (any, er
 	if !ok {
 		return nil, userError("That TV isn't here any more")
 	}
-	item, err := on.Item(r.Context(), d.ID)
+	item, err := on.Item(aboutFile(r.Context(), d.File), d.ID)
 	if err != nil {
 		return nil, err
 	}

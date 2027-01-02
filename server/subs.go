@@ -83,16 +83,21 @@ func (j *subJob) run(ctx context.Context, c *Connection, h http.Header, s *Subti
 	if res.StatusCode != 200 {
 		return statusError(res.StatusCode)
 	}
-	if !canExtract && s.Stream < 0 {
+	var in io.Reader = res.Body
+	if s.Stream < 0 {
 		raw, err := io.ReadAll(io.LimitReader(res.Body, maxSubtitle))
 		if err != nil {
 			return err
 		}
-		if !s.Styled {
-			raw = toASS(raw)
+		raw = readable(raw, s.Lang)
+		if !canExtract {
+			if !s.Styled {
+				raw = toASS(raw)
+			}
+			_, err = j.Write(raw)
+			return err
 		}
-		_, err = j.Write(raw)
-		return err
+		in = bytes.NewReader(raw)
 	}
 	args := []string{"-v", "error", "-nostdin", "-protocol_whitelist", "pipe"} // the file can't make ffmpeg open anything else
 	pick, codec := "0:s:0", "ass"
@@ -108,7 +113,7 @@ func (j *subJob) run(ctx context.Context, c *Connection, h http.Header, s *Subti
 	args = append(args, "-i", "pipe:0", "-map", pick, "-c:s", codec, "-f", "ass", "-ignore_readorder", "1", "-flush_packets", "1", "pipe:1")
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	var said bytes.Buffer
-	cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = res.Body, j, &said, 2*time.Second
+	cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = in, j, &said, 2*time.Second
 	done := make(chan struct{})
 	defer close(done)
 	go j.watch(done)

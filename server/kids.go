@@ -112,6 +112,9 @@ func (k *forKids) Items(ctx context.Context, library, kind string, look Look, st
 	return k.fit(ctx, cards), err
 }
 
+// Count gives none: the servers can only count what this child may not see too.
+func (k *forKids) Count(context.Context, string, string, Look) (int, error) { return 0, nil }
+
 func (k *forKids) Search(ctx context.Context, text string) ([]Card, error) {
 	cards, err := k.Adapter.Search(ctx, text)
 	return k.fit(ctx, cards), err
@@ -140,7 +143,7 @@ func (k *forKids) Play(ctx context.Context, w Want) (*Play, error) {
 func kidsMay(r *http.Request) bool {
 	switch r.URL.Path {
 	case "/api/home", "/api/search", "/api/library", "/api/genres", "/api/more", "/api/item", "/api/watched", "/api/mark", "/api/pictures", "/poster", "/api/play", "/api/version",
-		"/api/prefs", "/api/renew", "/api/devices/events", "/api/devices/state", "/api/devices/do", "/api/cast", "/api/cast/found", "/api/cast/play", "/api/cast/do":
+		"/api/prefs", "/api/renew", "/api/devices/events", "/api/devices/state", "/api/devices/do", "/api/cast", "/api/cast/found", "/api/cast/play", "/api/cast/do", "/api/downloads/hold":
 		return true
 	case "/api/connections", "/api/subs", "/api/seerr", "/api/calendar", "/api/downloads":
 		return r.Method == "GET"

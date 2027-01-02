@@ -83,9 +83,14 @@ function say(soon = 120) {
 }
 for (const e of ["playing", "pause", "volumechange", "durationchange", "emptied"]) video.addEventListener(e, () => say())
 video.addEventListener("seeked", () => { told = ""; say() })
-setInterval(() => say(0), 1000)
+whileOpen(() => say(0))
 
 // ---------- doing what another screen asks
+/** What to play here of what played there. This screen may take another file of the title, where the same languages have other numbers. */
+function sourceOn(i: Item, s: Playing): Source {
+  const same = (mine: Track[], theirs: [string, string][], id: string | null) => id && (mine.find(t => t.id === id) ?? mine.find(t => t.label.slice(0, 60) === theirs.find(([x]) => x === id)?.[1]))?.id || null
+  return {server: s.server, id: s.id, audio: same(i.audio, s.sounds, s.audio), sub: same(i.subs, s.texts, s.sub), ...(i.version && {file: i.version})}
+}
 async function obey(o: Order) {
   if (o.do === "open") {
     const start = async () => {
@@ -93,7 +98,7 @@ async function obey(o: Order) {
       if (room) location.hash = "#/item/" + s.server + "/" + encodeURIComponent(s.id)
       topSheet()?.close()
       together_ = s.group; leading = false; setSpeed(s.rate)
-      await openPlayer(titleOf(i), {server: s.server, id: s.id, audio: s.audio, sub: s.sub}, s.at, i).catch(playerFail)
+      await openPlayer(titleOf(i), sourceOn(i, s), s.at, i).catch(playerFail)
       if (s.paused) video.pause(); else setTimeout(() => { if (video.paused && together_ === s.group && video.readyState > 2) toast("Press play to start here") }, 1500)   // some browsers want a click first
     }
     if (SCREEN !== "phone" && SCREEN !== "tablet") return start()
@@ -120,15 +125,15 @@ function setSpeed(to: number) { speed = Math.max(.25, Math.min(4, to || 1)); vid
 
 // Everyone in a group follows one of them, by running a little faster or slower where that's enough.
 let leapt = -1e9
-setInterval(() => {
-  if (!together_ || performance.now() < settled || room || box.hidden || video.paused || video.seeking || video.readyState < 3) return
+whileOpen(() => {
+  if (!together_ || performance.now() < settled || room || video.paused || video.seeking || video.readyState < 3) return
   const group = [...partners(), ...devices.filter(d => d.id === thisDevice.id)].sort((a, b) => Number(b.state?.lead ?? false) - Number(a.state?.lead ?? false) || (a.id < b.id ? -1 : 1)), first = group[0]
   if (!first || first.id === thisDevice.id || !first.state || first.state.paused) { if (video.playbackRate !== speed) video.playbackRate = speed; return }
   const off = placeOf(first) - video.currentTime, gap = Math.abs(off)
   if (gap > 2.5) { if (performance.now() - leapt > 8000) { leapt = performance.now(); video.currentTime = placeOf(first) + .3 } return }
   const run = gap < .1 ? speed : speed * (1 + Math.sign(off) * Math.min(.06, Math.max(.015, gap / 8)))
   if (Math.abs(video.playbackRate - run) > .004) video.playbackRate = run
-}, 1000)
+})
 
 // ---------- the Devices menu in the player
 const icons: Record<Kind_, Icon> = {tv: "show", phone: "phone", tablet: "phone", computer: "server"}
@@ -203,16 +208,20 @@ function openRemote(first?: string) {
     const line = el("input", {type: "range", min: 0, max: Math.max(1, s.length), step: 1, ariaLabel: "Position", oninput: () => { dragging = true; clocks() }, onchange: () => { dragging = false; go({do: "seek", at: +line.value}); line.blur() }})
     const loud = el("input", {type: "range", min: 0, max: 1, step: .02, ariaLabel: "Volume", onchange: () => { tellTo([where()], {do: "volume", to: +loud.value}); loud.blur() }})
     const at = el("span"), left = el("span"), button = el("button", {type: "button", className: "round main big", onclick: () => go({do: state().paused ? "play" : "pause", at: placeOf(where())})})
+    // The intro and the credits can be skipped from here too.
+    let marks: Item["marks"] = [], mark: Item["marks"][number] | undefined
+    getItem(s.server, s.id).then(i => { marks = i.marks ?? []; update() }, () => {})
+    const skip = el("button", {type: "button", className: "main", hidden: true, onclick: () => mark && go({do: "seek", at: mark.to})}, "Skip intro")
     const jump = (by: number) => go({do: "seek", at: Math.max(0, Math.min(state().length || Infinity, placeOf(where()) + by))})
     const pick = (label: string, choices: [string | number, string][], value: () => string | number, act: (v: string) => void) => { const c: HTMLSelectElement = el("select", {className: "set", ariaLabel: label, onchange: (): void => act(c.value)}, ...choices.map(([v, text]) => el("option", {value: v}, text))); return {row: option(label, "", c), show: () => { if (document.activeElement !== c) c.value = String(value()) }} }
     const picks = [...(mayCast ? [] : [pick("Speed", SPEEDS.map(v => [v, v === 1 ? "Normal" : v + "×"]), () => state().rate, v => go({do: "rate", to: +v}))]), pick("Quality", QUALITY, () => state().quality, v => tellTo([where()], {do: "quality", to: +v})),
       ...(s.sounds.length > 1 ? [pick("Audio", s.sounds, () => state().audio ?? "", v => tellTo([where()], {do: "tracks", audio: v}))] : []), ...(s.texts.length ? [pick("Subtitles", [["", "Off"], ...s.texts], () => state().sub ?? "", v => tellTo([where()], {do: "tracks", sub: v || null}))] : [])]
     const clocks = () => { const p = dragging ? +line.value : placeOf(where()); if (!dragging) line.value = String(p); at.textContent = clock(p); left.textContent = "-" + clock(Math.max(0, state().length - p)); line.style.setProperty("--at", String(state().length ? p / state().length : 0)) }
-    update = () => { clocks(); const still = state().paused; button.replaceChildren(icon(still ? "play" : "pause")); button.ariaLabel = still ? "Play" : "Pause"; if (document.activeElement !== loud) loud.value = String(state().volume); loud.style.setProperty("--at", loud.value); picks.forEach(p => p.show()) }
+    update = () => { clocks(); const p = placeOf(where()); mark = marks.find(m => p >= m.from && p < m.to - 3); skip.hidden = !mark; if (mark) skip.textContent = SKIP_SAYS[mark.kind]; const still = state().paused; button.replaceChildren(icon(still ? "play" : "pause")); button.ariaLabel = still ? "Play" : "Pause"; if (document.activeElement !== loud) loud.value = String(state().volume); loud.style.setProperty("--at", loud.value); picks.forEach(p => p.show()) }
     body.replaceChildren(
       ...(all.length > group.length ? [el("div", {className: "tabs"}, ...all.filter((x, n) => !x.state!.group || all.findIndex(y => y.state!.group === x.state!.group) === n).map(x => el("button", {type: "button", ariaPressed: String(group.includes(x)), onclick: () => { id = x.id; fresh() }}, x.name)))] : []),
       el("div", {className: "now"}, el("img", {alt: "", src: picture(s.server, s.poster)}), el("div", {}, el("h3", {}, s.title), el("p", {}, `On ${name}`))),
-      el("div", {className: "scrub"}, line, el("div", {}, at, left)),
+      el("div", {className: "scrub"}, line, el("div", {}, at, left)), skip,
       el("div", {className: "keys"}, el("button", {type: "button", className: "round", ariaLabel: `Back ${skipsBack()} seconds`, onclick: () => jump(-skipsBack())}, skipIcon(-skipsBack())), button, el("button", {type: "button", className: "round", ariaLabel: `Forward ${skipsAhead()} seconds`, onclick: () => jump(skipsAhead())}, skipIcon(skipsAhead()))),
       el("label", {className: "loud"}, icon("sound"), loud), group_(...picks.map(p => p.row)),
       el("div", {className: "acts"}, el("button", {type: "button", onclick: () => { const x = where(), moved = mates(); sheet_.close(); obeyHere({...x.state!, at: placeOf(x), group: "", lead: false}).then(() => tellTo(moved, {do: "stop"})).catch(playerFail) }}, icon("phone"), "Move here"), el("button", {type: "button", onclick: () => { tellTo(mates(), {do: "stop"}) }}, "Stop")))
@@ -226,7 +235,7 @@ const group_ = (...rows: Node[]) => el("div", {className: "group"}, ...rows)
 async function obeyHere(s: Playing) {
   const i = await getItem(s.server, s.id)
   together_ = ""; leading = false; setSpeed(s.rate)
-  await openPlayer(titleOf(i), {server: s.server, id: s.id, audio: s.audio, sub: s.sub}, s.at, i)
+  await openPlayer(titleOf(i), sourceOn(i, s), s.at, i)
 }
 $("control").onclick = () => openRemote()
 $("devices").onclick = () => mayCast ? castMenu() : devicesMenu()

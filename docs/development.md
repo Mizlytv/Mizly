@@ -36,10 +36,37 @@ The apps carry Mizly inside them, so they work without app.mizly.org. With `MIZL
 device: no accounts, only reachable from that device, and only by the app that started it. It prints the address to open, and stops when the app does.
 What it keeps, such as sign-ins to media servers, is locked with the key in `MIZLY_KEY`.
 
-Every push also makes the pages for the apps ([Releases, "For the apps"](https://github.com/Mizlytv/Mizly/releases/tag/apps)). GitHub signs them with the secret `UPDATE_KEY`,
-and the apps check that with `updateKey` in `server/pages.go`. app.mizly.org keeps a copy at `/apps/pages.bin`. An app asks there first and then GitHub, once an hour,
+Every push also makes the pages for the apps ([Releases, "For the apps"](https://github.com/Mizlytv/Mizly/releases/tag/apps)). They wait as a draft until the owner signs them (below),
+and the apps check that with `updateKey` in `server/pages.go`. app.mizly.org keeps a copy at `/apps/pages-2.bin`. An app asks there first and then GitHub, once an hour,
 and uses newer pages from its next start, or at once when somebody presses **Restart**. If they don't open twice in a row, it goes back to its own.
 Raise `level` in `server/pages.go` when pages start to need something new from this program: older apps then keep the pages they have.
+
+### Signing
+
+The keys that apps and servers trust are only in `/root/mizly-keys` on the owner's server, not on GitHub. So whoever gets into the account can change the code,
+but no app and no server takes it. `sudo mizly-release` there updates that server too. It shows every change since the last time, checks that GitHub built each file from exactly that commit,
+asks, signs and publishes: the pages and programs for the apps, the version for servers, the Windows app and the Android apps.
+
+`sudo mizly-release auto` lets that run by itself. Every minute it looks for a new version, which then waits under Admin in the Mizly on that server. Once the owner agrees there, it signs, publishes
+and updates that server. A yes counts for exactly one commit. `sudo mizly-release auto off` stops it. To get a version out, somebody needs the GitHub account and the owner's account in that Mizly.
+
+The first time on that server:
+
+```
+sudo curl -fsSLo /usr/local/sbin/mizly-release https://raw.githubusercontent.com/Mizlytv/Mizly/main/deploy/mizly-release
+sudo chmod 755 /usr/local/sbin/mizly-release
+sudo mizly-release setup
+```
+
+`new.key` was made on that server (`openssl genpkey -algorithm ed25519`) and is what current apps and servers trust. Only its public half is in this project. `update.key` is for apps from before 2027.
+
+The setup asks for a token, and then moves the older keys over from GitHub: `.github/workflows/move-key.yml` locks it so that only this server can open it. Once it says so, make a copy
+that isn't online, and delete the three secrets on GitHub.
+
+To try a version before everyone gets it, `deploy/mizly-try` puts a second Mizly next to the real one.
+
+What this can't stop: a yes to a bad change, so read the list; the very first install on a server, which trusts GitHub; and a first download of the Windows, Linux
+or Mac app by hand, because those have no certificate that the system knows.
 
 On a TV, the arrows of the remote move around in the pages with `ui/remote.ts`.
 

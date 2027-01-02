@@ -25,7 +25,7 @@ func (p *Plex) second(id, track string, m plexItem) *Subtitles {
 			continue
 		}
 		if t.Key != "" {
-			return &Subtitles{URL: p.URL + t.Key, Stream: -1, Styled: t.Codec == "ass" || t.Codec == "ssa"}
+			return &Subtitles{URL: p.URL + t.Key, Stream: -1, Styled: t.Codec == "ass" || t.Codec == "ssa", Lang: t.LanguageCode}
 		}
 		if canExtract {
 			return &Subtitles{URL: p.URL + part.Key, Stream: t.Index, Styled: t.Codec == "ass" || t.Codec == "ssa"}
@@ -57,7 +57,7 @@ func (a *App) secondSubs(w http.ResponseWriter, r *http.Request) (any, error) {
 	switch on := on.(type) {
 	case *onDevice:
 		if one, ok := on.d.Beside[track]; ok {
-			from = &Subtitles{URL: "http://device/" + on.d.Key + "/" + one.File, Stream: -1, Styled: one.Styled}
+			from = &Subtitles{URL: "http://device/" + on.d.Key + "/" + one.File, Stream: -1, Styled: one.Styled, Lang: on.d.lang(track)}
 		}
 	case *Plex:
 		m, err := on.metadata(r.Context(), p.item)

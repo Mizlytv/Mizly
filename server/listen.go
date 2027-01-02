@@ -29,7 +29,8 @@ type listening struct {
 	key, user string
 	on        Adapter
 	item      *Item
-	step      int // goes up with every other film
+	file      string // which of several files of the title
+	step      int    // goes up with every other film
 	at, rate  float64
 	paused    bool
 	when      float64 // on this device's clock, when the player was there
@@ -76,9 +77,9 @@ func (l *listening) view() object {
 // listen hears from the player that leads: the first time it opens the film to phones, and then it says where it is.
 func (a *App) listen(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 	var d struct {
-		Key, Server, ID string
-		At, When, Rate  float64
-		Paused, Over    bool
+		Key, Server, ID, File string
+		At, When, Rate        float64
+		Paused, Over          bool
 	}
 	if err := read(w, r, &d); err != nil {
 		return nil, err
@@ -89,7 +90,7 @@ func (a *App) listen(w http.ResponseWriter, r *http.Request, u *User) (any, erro
 	if l != nil && l.user != u.ID {
 		l = nil
 	}
-	same := l != nil && l.item.ID == d.ID && l.on.Conn().ID == d.Server
+	same := l != nil && l.item.ID == d.ID && l.file == d.File && l.on.Conn().ID == d.Server
 	s.mu.Unlock()
 	if d.Over {
 		if l != nil {
@@ -107,10 +108,10 @@ func (a *App) listen(w http.ResponseWriter, r *http.Request, u *User) (any, erro
 	var item *Item
 	if !same {
 		var err error
-		if on, err = u.all.find(d.Server, d.ID); err != nil || d.ID == "" {
+		if on, err = u.all.find(d.Server, d.ID, d.File); err != nil || d.ID == "" {
 			return nil, errBadID
 		}
-		if item, err = on.Item(r.Context(), d.ID); err != nil {
+		if item, err = on.Item(aboutFile(r.Context(), d.File), d.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -136,7 +137,7 @@ func (a *App) listen(w http.ResponseWriter, r *http.Request, u *User) (any, erro
 		go a.keepEars(l)
 	}
 	if item != nil {
-		l.on, l.item = on, item
+		l.on, l.item, l.file = on, item, d.File
 		l.step++
 	}
 	now := earNow()
@@ -297,12 +298,12 @@ func (a *App) hearSound(w http.ResponseWriter, r *http.Request) (any, error) {
 		s.mu.Unlock()
 		return nil, errGone
 	}
-	on, film, step, user := l.on, l.item, l.step, l.user
+	on, film, file, step, user := l.on, l.item, l.file, l.step, l.user
 	s.mu.Unlock()
 	if !slices.ContainsFunc(film.Audio, func(t Track) bool { return t.ID == d.Audio }) {
 		d.Audio = ""
 	}
-	answer, play, err := a.hub.StartPlay(r.Context(), on, Want{User: user, ID: film.ID, Audio: d.Audio, Kbps: earsKbps, Can: []string{"nothing"}, Device: "ears" + id, On: "web", About: url.Values{"name": {"Listen along"}}.Encode()})
+	answer, play, err := a.hub.StartPlay(r.Context(), on, Want{User: user, ID: film.ID, File: file, Audio: d.Audio, Kbps: earsKbps, Can: []string{"nothing"}, Device: "ears" + id, On: "web", About: url.Values{"name": {"Listen along"}}.Encode()})
 	if err != nil {
 		return nil, err
 	}

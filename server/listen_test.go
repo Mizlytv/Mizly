@@ -91,6 +91,9 @@ func TestListen(t *testing.T) {
 	if say(object{"key": key, "id": "e2"}); !strings.Contains(next(), `"step":2`) {
 		t.Error("the next film wasn't told")
 	}
+	if say(object{"key": key, "id": "e2", "file": "v2"}); !strings.Contains(next(), `"step":3`) {
+		t.Error("another version of the film wasn't told")
+	}
 	if got := say(object{"key": "someone-elses"}); !got.Over {
 		t.Errorf("%+v", got)
 	}

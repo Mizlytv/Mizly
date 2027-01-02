@@ -6,7 +6,7 @@ const STATES: Record<string, string> = {waiting: "Waiting for approval", coming:
 /** Their Seerr, {} when they have none, or undefined when this Mizly is too old for it. */
 let seerr: {id?: string, name?: string} | undefined
 let knowing = Promise.resolve()
-const knowSeerr = () => knowing = api<{id?: string, name?: string}>("/api/seerr").then(s => { seerr = s }, () => { seerr = undefined })
+const knowSeerr = () => knowing = api<{id?: string, name?: string}>("/api/seerr").then(s => { seerr = s }, () => { seerr = undefined }).then(() => drawSide())
 
 const wishPicture = (w: {title: string, poster: string}) => { const none = () => el("span", {}, w.title); return el("div", {className: "art"}, w.poster ? el("img", {alt: "", loading: "lazy", src: w.poster, onerror: e => (e.target as Element).replaceWith(none())}) : none()) }
 const wishLink = (w: Wish) => `#/request/${w.kind}/${w.id}`
@@ -60,9 +60,16 @@ SETTINGS.requests = async () => {
   await knowSeerr()
   const top = bar("Requests", "#/settings/services")
   if (seerr?.id) {
-    const {id, name} = seerr, asked = await api<{items: Wish[]}>("/api/seerr/asked").catch(e => reason(e))
-    const mine = typeof asked === "string" ? [el("p", {className: "bad"}, asked)] : asked.items.length
-      ? [group(...asked.items.map(w => line({lead: el("div", {className: "tiny"}, wishPicture(w)), title: w.title, sub: [w.year, STATES[w.state]].filter(Boolean).join(", "), href: wishLink(w)})))] : [el("p", {className: "lead"}, "No requests yet. Search for a title to request what your servers don't have.")]
+    const {id, name} = seerr, ask = (start: number) => api<{items: Wish[], more?: boolean}>("/api/seerr/asked?start=" + start), asked = await ask(0).catch(e => reason(e))
+    const rows = (all: Wish[]) => all.map(w => line({lead: el("div", {className: "tiny"}, wishPicture(w)), title: w.title, sub: [w.year, STATES[w.state]].filter(Boolean).join(", "), href: wishLink(w)}))
+    const list = group(), more = el("button", {type: "button", onclick: async () => {
+      more.disabled = true
+      try { const d = await ask(at); at += 20; list.append(...rows(d.items)); more.hidden = !d.more } catch (e) { toast(reason(e)) }
+      more.disabled = false
+    }}, "Show more")
+    let at = 20
+    if (typeof asked !== "string") { list.append(...rows(asked.items)); more.hidden = !asked.more }
+    const mine = typeof asked === "string" ? [el("p", {className: "bad"}, asked)] : asked.items.length || asked.more ? [list, el("div", {className: "acts"}, more)] : [el("p", {className: "lead"}, "No requests yet. Search for a title to request what your servers don't have.")]
     return () => show(top, group(line({lead: pic("link"), title: name!, sub: "Connected", onclick: () => {
       const box = sheet(name!, el("p", {}, "Your requests stay on Seerr."), sureButton("Disconnect", "Tap again to disconnect", () => api("/api/connections", {remove: id}).then(() => refresh(box))))
     }})), el("h2", {}, "Your requests"), ...mine)

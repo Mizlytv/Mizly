@@ -54,6 +54,7 @@ try:
         until('the TV sees it',lambda:tv.locator('.scanning [role=status]').inner_text().startswith('1 phone'))
         phone.tap('#listening .main');until('sound',lambda:ear('!listenTest().paused&&listenTest().ready>2'));until('in step',near,20);phone.wait_for_timeout(4000);m,most=apart(40);ok('stays in step',abs(m)<40 and most<100,f'{m:.0f} ms apart, {most:.0f} at most')
         js('toggle(),0');until('pauses with the film',lambda:ear('listenTest().paused'),3);js('toggle(),0');until('goes on with it',lambda:not ear('listenTest().paused'),4);until('in step again',near,15)
+        js('video.playbackRate=2,0');until('twice as fast with it',lambda:ear('listenTest().rate')>1.8,5);js('video.playbackRate=1,0');until('and back',near,15)
         js('seekTo(100),0');until('skips with it',lambda:ear('listenTest().at>99'),6);until('in step there',near,15)
         phone.tap('#listening .group button >> nth=1');until('another language',lambda:ear("performance.getEntriesByType('resource').some(e=>e.name.includes('/ears/2/'))"));until('in step in that one',near,20)
         ear("(r=>{r.value='200';r.dispatchEvent(new Event('input'))})(document.querySelector('.timing input'))");until('later, for other earphones',lambda:150<apart(5)[0]<250,15);ear("(r=>{r.value='0';r.dispatchEvent(new Event('input'))})(document.querySelector('.timing input'))")

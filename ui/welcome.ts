@@ -7,13 +7,19 @@ function arrive() {
   location.hash === to ? void route() : location.hash = to
 }
 const NAV_LOOKS: [string, string][] = [["", "Solid"], ["light", "Translucent"], ["clear", "Transparent"]]
-const NAV_MAY_GO: [string, string][] = [["lib", "Libraries"], ["watchlist", "Watchlist"], ["calendar", "Calendar"]]
+const SIDES: [string, string][] = [["", "Opens when you point at it"], ["wide", "Wide"], ["narrow", "Narrow"]]
+const roomy = matchMedia("(min-width:1000px)")   // below this a wide menu takes too much of the page
+const pointing = matchMedia("(hover:hover) and (min-width:700px)")
+for (const size of [roomy, pointing]) size.addEventListener("change", () => wearLayout())
+/** A finger can't point at a menu without pressing it, so there it's always wide. "open" is what the first one was called before it became the usual one. */
+const sideNow = () => menuOnTop() || TV || prefs.side === "narrow" || prefs.navNames === false ? "" : prefs.side !== "wide" && !me?.kids && pointing.matches ? "open" : roomy.matches ? "wide" : ""
+const NAV_MAY_GO: [string, string][] = [["lib", "Libraries"], ["foryou", "For You"], ["watchlist", "Watchlist"], ["calendar", "Calendar"], ["settings/downloads", "Downloads"]]
 const usualText = parseFloat(getComputedStyle(document.documentElement).fontSize)   // also what someone chose in their browser, and a TV's own
 function wearLayout() {
   const d = document.documentElement.dataset, set = (name: string, to?: string | false) => { if (to) d[name] = to; else delete d[name] }
-  set("nav", !TV && prefs.nav === "top" && "top"); set("navLook", prefs.navLook); set("navNames", prefs.navNames === false && "off")
-  set("names", prefs.names === false && "off"); set("scene", prefs.scene)
-  document.documentElement.style.fontSize = prefs.text ? usualText * prefs.text / 100 + "px" : ""
+  set("nav", menuOnTop() && "top"); set("navLook", prefs.navLook); set("side", sideNow()); set("navNames", prefs.navNames === false && "off")
+  set("names", prefs.names === false && "off"); set("spoilers", prefs.spoilers && "hide"); set("scene", prefs.scene)
+  document.documentElement.style.fontSize = size_("text") ? usualText * size_("text")! / 100 + "px" : ""
   drawSide()
 }
 /** Small pages as they look with the choices of now. They change along with them. */
@@ -22,9 +28,9 @@ function lookAlike(items: Card[], view: keyof typeof VIEWS = "home") {
   const top = items[0], n = el("div", {className: "look-like"}), wide = (i: Card) => el("img", {alt: "", src: picture(i.server, i.poster, "wide"), onerror: e => (e.target as Element).remove()})
   let was = ""
   const draw = () => {
-    const now = JSON.stringify([prefs.rows, prefs.hero, prefs.navOff, prefs.surprise, view, prefs.names, prefs.scene, prefs.pauseText, store.get("borderless")]); if (now === was) return
+    const now = JSON.stringify([prefs.rows, prefs.hero, prefs.navOff, prefs.surprise, view, prefs.names, prefs.scene, prefs.pauseText, store.get("borderless"), {...document.documentElement.dataset}, $("side").innerHTML]); if (now === was) return
     was = now
-    const buttons = 5 - NAV_MAY_GO.filter(([name]) => prefs.navOff?.includes(name)).length + (prefs.surprise ? 1 : 0), big = prefs.hero !== false
+    const big = prefs.hero !== false
     const shelf = (from: number, flat: boolean) => {
       const some = [...items.slice(from), ...items.slice(0, from)].slice(0, 8), cells = some.length ? some : Array.from({length: 6}, () => null)
       return el("div", {className: "strip" + (flat ? " wide" : "")}, ...cells.map(i => el("div", {}, el("div", {className: "art"}, ...(i ? [flat ? wide(i) : showPicture(el("img", {alt: ""}), i.server, i.poster)] : [])), ...(prefs.names === false && !flat ? [] : [el("small", {translate: false}, i?.title ?? "")]))))
@@ -37,46 +43,60 @@ function lookAlike(items: Card[], view: keyof typeof VIEWS = "home") {
       player: () => [...back, ...(prefs.pauseText ? [el("p", {}, el("i"), el("i"))] : []), el("div", {className: "line"}), el("div", {className: "acts"}, icon("play"), name)],
     }[view]()
     n.dataset.view = view; n.dataset.shape = store.get("borderless") ?? "on"
-    n.replaceChildren(...(view === "player" ? [] : [el("div", {className: "rail"}, ...Array.from({length: buttons}, () => el("i")))]), el("div", {className: "page" + (view === "library" || view === "home" && !big ? " only-rows" : "")}, ...page))
+    n.replaceChildren(...(view === "player" ? [] : [el("div", {translate: false, className: "rail " + $("side").className}, ...[...$("side").children].map(a => el("span", {className: a.className}, ...a.cloneNode(true).childNodes)))]), el("div", {className: "page" + (view === "library" || view === "home" && !big ? " only-rows" : "")}, ...page))
     for (const b of tabs.children) b.ariaPressed = String((b as HTMLElement).dataset.view === view)
   }
   const tabs = el("div", {className: "tabs", ariaLabel: "Preview"}, ...(Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map(v => { const b = el("button", {type: "button", onclick: () => { view = v; draw() }}, VIEWS[v]); b.dataset.view = v; return b }))
-  const liked = () => { if (n.isConnected) draw(); else removeEventListener("liked", liked) }
+  const liked = () => { if (n.isConnected) setTimeout(draw); else removeEventListener("liked", liked) }   // after the menu got its own language
   draw(); setTimeout(() => addEventListener("liked", liked)); n.inert = true; n.ariaHidden = "true"
   return Object.assign(el("div", {className: "look"}, n, tabs), {turn(to: keyof typeof VIEWS) { view = to; draw() }})
 }
 const ownTitles = async () => { await wantHome().catch(() => {}); return oneEach(home?.rows.flatMap(r => r.items).filter(i => i.kind !== "episode") ?? []) }
 const menuChoices = () => group(
-  ...(TV ? [] : [option("Menu position", "Always at the bottom on phones", el("select", {className: "set", onchange: e => setPref("nav", e.target.value || undefined)}, ...[["", "Side"], ["top", "Top"]].map(([value, text]) => el("option", {value, selected: (prefs.nav ?? "") === value}, text))))]),
+  option("Menu position", TV ? "" : "Always at the bottom on phones", el("select", {className: "set", onchange: e => gently(() => setPref("nav", e.target.value))}, ...[["side", "Side"], ["top", "Top"]].map(([value, text]) => el("option", {value, selected: menuOnTop() === (value === "top")}, text)))),
+  option("Side menu", "When the menu is at the side", el("select", {className: "set", onchange: e => gently(() => setPref("side", e.target.value || undefined))}, ...SIDES.map(([value, text]) => el("option", {value, selected: (prefs.side ?? "").replace("open", "") === value}, text)))),
   option("Background", "", el("select", {className: "set", onchange: e => setPref("navLook", e.target.value || undefined)}, ...NAV_LOOKS.map(([value, text]) => el("option", {value, selected: (prefs.navLook ?? "") === value}, text)))),
   option("Show labels", "Turn off to show only icons", flip("navNames", true)),
-  ...NAV_MAY_GO.map(([name, text]) => option(text, "Show in the menu", el("input", {type: "checkbox", role: "switch", checked: !prefs.navOff?.includes(name), onchange: e => setPref("navOff", [...(prefs.navOff ?? []).filter(n => n !== name), ...(e.target.checked ? [] : [name])])}))),
   ...(TV ? [] : [option("Search", "Show in the menu. Search is always at the top too", flip("searchTab"))]),
   option("Surprise me", "Picks something you haven't watched", flip("surprise")))
+/** What's in the menu, in their own order. Home stays first and Settings last. */
+const menuButtons = () => ordered(() => inTurn(NAV_MAY_GO, ([name]) => name).filter(([name]) => name === "settings/downloads" ? mayKeep : name !== "watchlist" && name !== "calendar" || !!store.get(name)).map(([name, text]) => ({key: name, title: text, trail:
+  el("input", {type: "checkbox", role: "switch", ariaLabel: `Show ${text}`, checked: !prefs.navOff?.includes(name), onchange: e => setPref("navOff", [...(prefs.navOff ?? []).filter(n => n !== name), ...(e.target.checked ? [] : [name])])})})), keys => setPref("navOrder", keys))
+/** Puts things in the order someone gave them. New ones come after those. */
+const inTurn = <T>(all: T[], name: (of: T) => string, order = prefs.navOrder ?? []) => { const place = (i: T) => { const n = order.indexOf(name(i)); return n < 0 ? order.length : n }; return [...all].sort((a, b) => place(a) - place(b)) }
 const homeChoices = () => group(
   option("Featured banner", "Large featured titles at the top of Home", flip("hero", true)),
   option("Rows", "Continue Watching always uses wide images", el("select", {className: "set", onchange: e => setPref("rows", e.target.value || undefined)}, ...[["", "Posters"], ["wide", "Wide images"]].map(([value, text]) => el("option", {value, selected: (prefs.rows ?? "") === value}, text)))),
-  option("Poster size", "", el("input", {type: "range", min: 90, max: 240, value: posterSize(), oninput: e => setPref("poster", +e.target.value)})),
-  namesChoice(), option("Rotate featured titles automatically", "The banner on Home", onOff("featured")), ...(TV ? [] : [option("Play trailers in the banner", "Muted, when your server has one", onOff("trailers"))]),
-  option("Start page", "Shown when you open Mizly", el("select", {className: "set", onchange: e => setPref("start", e.target.value)}, ...STARTS.map(([value, text]) => el("option", {value, selected: (prefs.start ?? "") === value}, text)))))
-const textChoice = () => option("Text size", "Doesn't change subtitles", el("select", {className: "set", onchange: e => setPref("text", +e.target.value === 100 ? undefined : +e.target.value)}, ...([[90, "Smaller"], [100, "Normal"], [110, "Larger"], [120, "Largest"]] as const).map(([value, text]) => el("option", {value, selected: (prefs.text ?? 100) === value}, text))))
-const namesChoice = () => option("Titles under posters", "", flip("names", true))
-const titleChoices = () => group(textChoice(), namesChoice(),
+  option("Poster size", "", el("input", {type: "range", min: 90, max: 240, value: posterSize(), oninput: e => setPref(sized("poster"), +e.target.value)})),
+  option("Rotate featured titles automatically", "The banner on Home", onOff("featured")), ...(TV ? [] : [option("Play trailers in the banner", "Muted, when your server has one", onOff("trailers"))]))
+/** The rows on Home by name, in their own order and with the ones they don't want. */
+const ownRows = <T extends {title: string}>(rows: T[], all?: boolean) => inTurn(rows, r => r.title, prefs.rowOrder ?? []).filter(r => all || !prefs.rowsOff?.includes(r.title))
+const rowChoices = () => ordered(() => ownRows(home?.rows ?? [], true).map(({title}) => ({key: title, title, trail:
+  el("input", {type: "checkbox", role: "switch", ariaLabel: `Show ${title}`, checked: !prefs.rowsOff?.includes(title), onchange: e => setPref("rowsOff", [...(prefs.rowsOff ?? []).filter(t => t !== title), ...(e.target.checked ? [] : [title])])})})), keys => setPref("rowOrder", keys))
+const textChoice = () => option("Text size", "Doesn't change subtitles", el("select", {className: "set", onchange: e => setPref(sized("text"), +e.target.value)}, ...([[90, "Smaller"], [100, "Normal"], [110, "Larger"], [120, "Largest"]] as const).map(([value, text]) => el("option", {value, selected: (size_("text") ?? 100) === value}, text))))
+const namesChoice = () => option("Titles under posters", "", flip("names", true)), labelsChoice = () => option("Quality on posters", "Such as 4K, in the corner", flip("labels", true))
+const titleChoices = () => group(textChoice(), namesChoice(), labelsChoice(),
+  option("Hide spoilers", "Pictures and descriptions of episodes you haven't watched", flip("spoilers")),
   option("Title page background", "", el("select", {className: "set", onchange: e => setPref("scene", e.target.value || undefined)}, ...[["", "Large"], ["soft", "Soft"], ["none", "None"]].map(([value, text]) => el("option", {value, selected: (prefs.scene ?? "") === value}, text)))))
 SETTINGS.titles = async () => { const look = lookAlike(await ownTitles(), "title"); return () => show(bar("Titles and text", "#/settings/appearance"), el("div", {className: "yours"}, look, titleChoices())) }
-SETTINGS.buttons = async () => { const look = lookAlike(await ownTitles()); return () => show(bar("Menu", "#/settings/appearance"), el("div", {className: "yours"}, look, menuChoices())) }
-SETTINGS.home = async () => { const look = lookAlike(await ownTitles()); return () => show(bar("Home page", "#/settings/appearance"), el("div", {className: "yours"}, look, homeChoices())) }
-/** Something they haven't seen, from a library, genre and order that luck picks. */
-pages.surprise = async () => {
-  await wantHome()
-  const any = <T>(all: T[]) => all[Math.floor(Math.random() * all.length)], libraries = myLibraries()
+SETTINGS.buttons = async () => { const look = lookAlike(await ownTitles()); return () => show(bar("Menu", "#/settings/appearance"), el("div", {className: "yours"}, look, el("div", {}, menuChoices(), el("h2", {}, "Buttons"), menuButtons()))) }
+SETTINGS.home = async () => { const look = lookAlike(await ownTitles()); return () => show(bar("Home page", "#/settings/appearance"), el("div", {className: "yours"}, look, el("div", {}, homeChoices(), ...(home?.rows.length ? [el("h2", {}, "Rows on Home"), rowChoices()] : [])))) }
+/** Something they haven't seen, from a library, genre and order that luck picks. Fails if it's only missing because a server didn't answer. */
+async function lucky(libraries: Library[]) {
+  let wrong: unknown
+  const any = <T>(all: T[]) => all[Math.floor(Math.random() * all.length)]
   for (const lib of libraries.map(l => ({l, n: Math.random()})).sort((a, b) => a.n - b.n).map(x => x.l)) {
     const genre = any(await genresOf([lib]).catch(() => null) ?? [""]) ?? ""
     for (const g of new Set([genre, ""])) {
-      const books = readLibraries([lib], {sort: any(["", "added", "released", "rating"]), genre: g, unseen: true}); await books.read().catch(() => {})
-      const one = any(books.out.filter(i => !i.seen)); if (one) { location.replace(itemLink(one)); return }
+      const books = readLibraries([lib], {sort: any(["", "added", "released", "rating"]), genre: g, unseen: true}); await books.read().catch(e => { wrong = e })
+      const one = any(books.out.filter(i => !i.seen)); if (one) return one
     }
   }
+  if (wrong) throw wrong
+}
+pages.surprise = async () => {
+  await wantHome(); mustReach()
+  const one = await lucky(myLibraries()); if (one) { location.replace(itemLink(one)); return }
   return () => show(el("div", {className: "empty"}, el("h1", {}, "Nothing left to surprise you with"), el("p", {}, "You've watched everything in your libraries."), el("a", {href: "#/", className: "main"}, "Home")))
 }
 pages.welcome = async () => {
@@ -84,7 +104,7 @@ pages.welcome = async () => {
   const steps: [string, string, () => Kid[]][] = [
     ["Pick your colors", "Changes apply right away.", () => { const {list, draw} = themeList(); draw(); return [list] }],
     ["Pick a style", "The shape of buttons, cards and menus.", () => [styleList(), group(textChoice(), option("Colors from artwork", "Matches the background to each title's artwork", onOff("color")))]],
-    ["Your menu", "Choose its position and buttons.", () => [menuChoices()]],
+    ["Your menu", "Choose its position and buttons.", () => [menuChoices(), menuButtons()]],
     ["Your Home page", "What you see first.", () => [homeChoices()]],
     ["Playback", "Your languages, and what to skip.", () => [group(
       option("Audio language", "Used when available", choose("audio", [["", "Server default"], ...Object.entries(LANGUAGES)])),

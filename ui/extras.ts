@@ -39,7 +39,8 @@ function drawSecond() {
   above?.stop(); above = null
   const id = watching?.source.second
   if (!id || !play) return
-  draws(play, id).catch(() => { if (watching?.source.second !== id) return; watching.source.second = null; toast("The second language couldn't be read") })
+  const wait = draws(play, id), mine = above   // letting go of it isn't a failure
+  wait.catch(() => { if (mine !== above || watching?.source.second !== id) return; watching.source.second = null; toast("The second language couldn't be read") })
 }
 const secondMenu = () => pop("Second language", [{title: "Off", on: !watching!.source.second, act: () => setSecond(null)}, ...seconds().map(t => ({title: t.label, on: t.id === watching!.source.second, act: () => setSecond(t.id)}))])
 function setSecond(id: string | null) { if (!watching) return; watching.source.second = id; drawSecond() }
@@ -102,7 +103,7 @@ async function teaser(stage: HTMLElement, i: Item, on: () => boolean): Promise<b
   try {
     const {from} = await whereFrom(p)
     if (!good()) return false
-    if (p.hls && window.Hls?.isSupported()) { pieces = new Hls({maxBufferLength: 20}); pieces.loadSource(from); pieces.attachMedia(film) } else film.src = from
+    if (p.hls && (await hlsHere)?.isSupported()) { pieces = new Hls({maxBufferLength: 20}); pieces.loadSource(from); pieces.attachMedia(film) } else film.src = from
     const sure = new Promise<boolean>(ok => { film.onplaying = () => ok(true); film.onerror = () => ok(false); setTimeout(ok, 8000, false) })
     film.play().catch(() => {})
     if (!await sure || !good()) return false

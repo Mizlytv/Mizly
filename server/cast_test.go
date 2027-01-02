@@ -332,11 +332,13 @@ func TestChromecast(t *testing.T) {
 	call(200, "/api/cast/play", object{"tv": "abc123", "server": den, "id": "e1"})
 	do(object{"do": "stop"})
 	castUntil(t, call, "stopped", func(s castSeen) bool { return s.TVs[0].State == nil })
-	b.mu.Lock()
-	if b.app {
-		t.Error("the TV has to go back to what it was")
+	showing := func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.app }
+	for n := 0; showing(); n++ { // it's told a moment later
+		if n == 100 {
+			t.Fatal("the TV has to go back to what it was")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	b.mu.Unlock()
 	if a.casts.door != nil {
 		t.Error("a Chromecast needs no way to this device")
 	}
@@ -454,5 +456,29 @@ func TestDLNA(t *testing.T) {
 	castUntil(t, call, "stopped", func(s castSeen) bool { return s.TVs[0].State == nil })
 	if res, err := http.Get(second); err != nil || res.StatusCode != 404 {
 		t.Error("and only while it plays")
+	}
+}
+
+// A film that a TV couldn't play says nothing about one of another kind, nor about what someone chose.
+func TestCastQuality(t *testing.T) {
+	file := func(video, hdr string) *Item { return &Item{File: &File{Container: "mkv", Video: video, Range: hdr}} }
+	for _, x := range []struct {
+		a, b *Item
+		same bool
+	}{{file("hevc", "HDR10"), file("hevc", "HDR10"), true}, {file("hevc", "HDR10"), file("h264", ""), false}, {file("hevc", "HDR10"), &Item{}, false}} {
+		if sameFormat(x.a, x.b) != x.same {
+			t.Error(x.a.File, x.b.File)
+		}
+	}
+	c := &casting{plain: true}
+	if c.kbps() != 8000 || c.want.Kbps != 0 {
+		t.Error("the plain way became what they chose")
+	}
+	if c.plain = false; c.kbps() != 0 {
+		t.Error("the next film stays small")
+	}
+	c.plain, c.want.Kbps = true, 1500
+	if c.kbps() != 1500 {
+		t.Error("they chose less")
 	}
 }

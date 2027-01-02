@@ -60,17 +60,18 @@ function copiesOf(i: Item) {
   copies.set(keyOf(i), mine)
   return mine.all
 }
+const namesakes = (q: string, server: string) => soon<{items: Card[]}>("/api/search?" + new URLSearchParams({q, server}))
 async function findCopies(i: Item) {
   await wantHome()
   const others = allServers().filter(s => s !== i.server)
   if (!others.length) return []
-  const whole = i.kind === "episode" ? await getItem(i.server, i.poster) : i   // an episode is found through its show
+  const whole = i.kind === "episode" ? await soonItem(i.server, i.poster) : i   // an episode is found through its show
   const found = await Promise.all(others.map(async server => {
     try {
-      const {items} = await api<{items: Card[]}>("/api/search?" + new URLSearchParams({q: whole.title, server})), hit = items.find(c => sameTitle(c, whole))
-      const there = hit && await getItem(server, hit.id)
+      const {items} = await namesakes(whole.title, server), hit = items.find(c => sameTitle(c, whole))
+      const there = hit && await soonItem(server, hit.id)
       if (!there || i.kind !== "episode") return there
-      const e = there.episodes.find(e => codeOf(e) === i.code), one = e && await getItem(server, e.id)
+      const e = there.episodes.find(e => codeOf(e) === i.code), one = e && await soonItem(server, e.id)
       return one && agree(one.ids, i.ids) !== false ? one : undefined   // some shows are numbered differently from server to server
     } catch { return undefined }
   }))
@@ -79,10 +80,15 @@ async function findCopies(i: Item) {
 const codeOf = (e: Episode) => e.season == null || e.episode == null ? "" : `S${e.season} E${e.episode}`
 const sameLength = (a: Item, b: Item) => Math.abs(a.length - b.length) < 120   // another cut has other places
 
+/** Gets a title ready that somebody is about to open. Its poster has its name, so the other servers are asked at the same time. */
+function getReady(i: Card) {
+  if (home && i.kind !== "episode") for (const s of allServers()) if (s !== i.server) namesakes(i.title, s).catch(() => {})
+  bestCopy(i.server, i.id, i.kind).catch(() => {})
+}
 /** A title from the highest server that has it. */
-async function bestCopy(server: string, id: string) {
-  const i = await getItem(server, id).catch(async e => {
-    for (const c of standIns.get(keyOf({server, id})) ?? []) { const got = await getItem(c.server, c.id).catch(() => null); if (got) return got }
+async function bestCopy(server: string, id: string, kind?: string) {
+  const i = await soonItem(server, id, kind).catch(async e => {
+    for (const c of standIns.get(keyOf({server, id})) ?? []) { const got = await soonItem(c.server, c.id).catch(() => null); if (got) return got }
     throw e
   })
   if (allServers().every(s => turnOf(i.server) <= turnOf(s))) return i
@@ -110,7 +116,7 @@ async function nextCopy(i: Item, source: Source, at: number) {
     if (gaveUp.has(keyOf(c))) continue
     toast(`${i.serverName} couldn't play this, so it comes from ${c.serverName}`)
     staySmall = mini
-    openPlayer(titleOf(c), {server: c.server, id: c.id, audio: like(i.audio, source.audio, c.audio), sub: like(i.subs, source.sub, c.subs)}, at, c).then(() => { if (!room) video.play().catch(() => {}) }).catch(playerFail)
+    openPlayer(titleOf(c), {server: c.server, id: c.id, audio: like(i.audio, source.audio, c.audio), sub: like(i.subs, source.sub, c.subs), ...(c.version && {file: c.version})}, at, c).then(() => { if (!room) video.play().catch(() => {}) }).catch(playerFail)
     return true
   }
   return mine !== session
@@ -124,11 +130,11 @@ const libraryName = (l: Library) => /^(movies?|films?|filme|filmes|pel[ií]culas
   : /^(tv|tv[ -]?(shows?|series|serier)|shows?|series?|serien|s[ée]ries|serie ?tv|s[ée]ries tv|serier|seriale|sarjat|сериалы|ドラマ|电视剧|電視劇|드라마)$/i.test(l.title.trim()) ? "shows" : l.title.trim().toLowerCase()
 const sameName = (all: Library[]) => { const by = new Map<string, Library[]>(); for (const l of all) { const k = l.kind + " " + libraryName(l); by.set(k, [...by.get(k) ?? [], l]) } return [...by.values()] }
 const byName = new Intl.Collator(undefined, {numeric: true}), sorted = (i: Card) => i.title.replace(/^(the|a|an) /i, "")
-type Look = {sort: "" | "added" | "released" | "rating", genre: string, unseen: boolean}
+type Look = {sort: "" | "added" | "released" | "rating", genre: string, unseen: boolean, from?: string}
 /** Whether a comes before b: by name, or the highest first by what the servers sorted them by. */
 const goesFirst = (a: Card, b: Card) => (a.order ?? "") === (b.order ?? "") ? byName.compare(sorted(a), sorted(b)) < 0 : (a.order ?? "") > (b.order ?? "")
 /** Reads several libraries as one, in the order that's asked for. Each server sorts its own, so only the next title of each has to be compared. */
-function readLibraries(libraries: Library[], {sort, genre, unseen}: Look) {
+function readLibraries(libraries: Library[], {sort, genre, unseen, from: letter}: Look) {
   const from = libraries.map(lib => ({lib, start: 0, more: true, next: [] as Card[]})), all = joining()
   /** Gives the places in the list that are new or changed. */
   const read = async (most = 60) => {
@@ -136,8 +142,8 @@ function readLibraries(libraries: Library[], {sort, genre, unseen}: Look) {
     while (changed.size < most) {
       await Promise.all(from.filter(f => f.more && !f.next.length).map(async f => {
         try {
-          const d = await api<{items: Card[], more: boolean, next?: number}>(`/api/library?${new URLSearchParams({server: f.lib.server, id: f.lib.id, kind: f.lib.kind, start: String(f.start), ...(sort && {sort}), ...(genre && {genre}), ...(unseen && {unseen: ""})})}`)
-          f.next = d.items; f.more = d.more && (d.next ?? f.start + d.items.length) > f.start; f.start = d.next ?? f.start + d.items.length
+          const d = await (f.start ? api : soon)<{items: Card[], more: boolean, next?: number}>(`/api/library?${new URLSearchParams({server: f.lib.server, id: f.lib.id, kind: f.lib.kind, start: String(f.start), ...(sort && {sort}), ...(genre && {genre}), ...(unseen && {unseen: ""}), ...(letter && !sort && {from: letter})})}`)
+          f.next = [...d.items]; f.more = d.more && (d.next ?? f.start + d.items.length) > f.start; f.start = d.next ?? f.start + d.items.length
         } catch (e) { f.more = false; errors.push(e); if (libraries.length > 1) toast(`Can't reach ${f.lib.serverName}. Its titles aren't shown`) }
       }))
       const ready = from.filter(f => f.next.length)
@@ -152,7 +158,7 @@ function readLibraries(libraries: Library[], {sort, genre, unseen}: Look) {
 }
 /** What these libraries can be narrowed down to, or null when this Mizly is too old for that. A server that doesn't answer has none. */
 async function genresOf(libraries: Library[]) {
-  const all = await Promise.all(libraries.map(l => api<{genres: string[]}>("/api/genres?" + new URLSearchParams({server: l.server, id: l.id, kind: l.kind})).then(d => d.genres, e => e instanceof Failure && e.status === 404 ? null : [])))
+  const all = await Promise.all(libraries.map(l => soon<{genres: string[]}>("/api/genres?" + new URLSearchParams({server: l.server, id: l.id, kind: l.kind})).then(d => d.genres, e => e instanceof Failure && e.status === 404 ? null : [])))
   if (all.includes(null)) return null
   return [...new Map(all.flatMap(g => g!).map(g => [g.toLowerCase(), g])).values()].sort(byName.compare)
 }

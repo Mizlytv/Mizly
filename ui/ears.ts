@@ -1,14 +1,16 @@
 // Listen along, where the film plays: shows a code, and keeps telling Mizly where the film is. Phones that scanned it follow (listen.ts).
 let mayListen = false, ears: {key: string, url: string, people: number, off: number, trip: number} | null = null, earsBusy = false, earsAgain = false, earsSay: (() => void) | null = null
 type EarsAnswer = {over?: boolean, key: string, url: string, people: number, now: number}
+// A room or a group changes the speed a little all the time.
+const inStep = () => !!room || !!together_
 /** Where the film is, at a moment on Mizly's clock. `open` starts it. */
 async function tellEars(open?: boolean) {
   if (!watching || !ears && !open) return
   if (earsBusy) { earsAgain = true; return }
   earsBusy = true
-  const {server, id} = watching.source, had = ears, at = whereNow(), sent = performance.now()
+  const {server, id, file} = watching.source, had = ears, at = whereNow(), sent = performance.now()
   try {
-    const d = await api<EarsAnswer>("/api/listen", {key: had?.key ?? "", server, id, at, when: had ? sent + had.off : 0, paused: !play || video.paused || video.seeking || video.readyState < 3, rate: speed})
+    const d = await api<EarsAnswer>("/api/listen", {key: had?.key ?? "", server, id, file, at, when: had ? sent + had.off : 0, paused: !play || video.paused || video.seeking || video.readyState < 3, rate: inStep() ? speed : video.playbackRate})
     const got = performance.now(), trip = got - sent
     if (had !== ears) return
     if (d.over) ears = null
@@ -28,7 +30,7 @@ function endEars() {
   const {key} = ears; ears = null; earsSay?.()
   api("/api/listen", {key, over: true}).catch(() => {})
 }
-for (const e of ["play", "pause", "playing", "waiting", "seeking", "seeked", "ratechange"]) video.addEventListener(e, () => { if (ears && !(room && e === "ratechange")) void tellEars() })   // a room changes the speed a little all the time
+for (const e of ["play", "pause", "playing", "waiting", "seeking", "seeked", "ratechange"]) video.addEventListener(e, () => { if (ears && !(inStep() && e === "ratechange")) void tellEars() })
 setInterval(() => void tellEars(), 3000)
 async function earsMenu() {
   try { if (!ears) await tellEars(true) } catch (e) { return toast(reason(e)) }
