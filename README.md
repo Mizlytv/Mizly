@@ -1,32 +1,26 @@
 <div align="center">
 
-<img src="server/web/icon.svg" width="72" alt="">
+# All your media servers in one app
 
-# Mizly
+Plex, Jellyfin, Emby and Silo together, on your TV, phone and computer.<br>Free and open source, without ads.
 
-**Your Plex, Jellyfin, Emby and Silo in one place.**
+<a href="#get-mizly"><img src="docs/pictures/get.svg" height="52" alt="Get Mizly"></a>
 
-On your TV, phone and computer, or in the browser. Free and open source.
+[mizly.org](https://mizly.org) · [Roadmap](docs/ROADMAP.md) · [Report a problem](https://github.com/Mizlytv/Mizly/issues/new)
 
-[mizly.org](https://mizly.org) · [Get the apps](#get-mizly) · [Roadmap](docs/ROADMAP.md)
-
-<img src="docs/pictures/computer.webp" width="820" alt="Mizly's home page on a computer: a film in a large banner, with Continue Watching below it">
+<img src="docs/pictures/app.webp" width="880" alt="Mizly on a TV and on a phone: a film with its picture, and Continue Watching below it">
 
 </div>
 
-Mizly plays what you already have. It doesn't come with any films.
-
 ## What it does
 
-- **One poster for each title.** A film that's on two of your servers shows up once. If one server is off, the other takes over.
-- **The original file.** The apps play it as it is, so your server has less to do.
-- **Straight from your server.** At home, films stay on your own network.
+- **One poster for each film.** A film on two of your servers shows up once. If one is off, the other takes over.
+- **Go on where you stopped,** on any screen. Or download films to take along.
+- **The film as it is.** The apps play the original file, straight from your server.
 - **Watch together.** Everyone sees the same second, each from their own server if they like.
-- **Listen along.** Scan a code, and your phone plays the film's sound in your earphones, in your own language, while the TV goes on in another. Off until you turn it on under Video playback.
-- **A phone as the remote.** Scan a code in the player, without an app or a sign-in. It pauses, skips, and changes volume, language and subtitles.
-- **Goes on where you stopped,** on any screen. Skip the intro, let the next episode begin, or send the film to the TV.
-- **Downloads** in the phone and computer apps, for when there's no internet.
-- **Works with** Seerr for requests, Sonarr and Radarr for a calendar, and MetaDB, Trakt, Simkl, MDBList and AniList for what you've seen.
+- **Your phone as the remote.** Scan a code in the player, without an app or a sign-in. It can also play the sound in your earphones, in your own language.
+
+It also works with Seerr, Sonarr, Radarr, MetaDB, Trakt, Simkl, MDBList and AniList.
 
 ## Get Mizly
 
@@ -47,6 +41,6 @@ Mizly plays what you already have. It doesn't come with any films.
 
 ## License
 
-Mizly uses Trakt but is not endorsed or certified by Trakt.
+Mizly doesn't come with any films, and isn't made or endorsed by Plex, Jellyfin, Emby or Silo. It uses Trakt but is not endorsed or certified by Trakt.
 
 [MIT](LICENSE). The libraries in `server/web/lib` have their own licenses next to them.
