@@ -9,7 +9,7 @@
   // ---------- words
   const words = new Map<string, string>(), say = (text: string, n?: number) => (words.get(text) ?? text).replace("{}", String(n))
   const learnWords = async () => {
-    const lines = (await (await fetch("/lang.txt")).text()).split("\n").filter(l => l && !l.startsWith("#")), n = lines[0].split("|").indexOf(navigator.language.slice(0, 2))
+    const lines = (await (await fetch("/lang.txt?to=" + navigator.language.slice(0, 2))).text()).split("\n").filter(l => l && !l.startsWith("#")), n = lines[0].split("|").indexOf(navigator.language.slice(0, 2))
     if (n > 0) { document.documentElement.lang = navigator.language.slice(0, 2); for (const l of lines) { const all = l.split("|"); if (all[n]) words.set(all[0], all[n]) } }
   }
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, with_: object = {}, ...kids: (Node | string)[]) => { const n = Object.assign(document.createElement(tag), with_); n.append(...kids); return n }

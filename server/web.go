@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,7 @@ func website(files fs.FS) http.Handler {
 		}
 		return err
 	})
+	var words sync.Map // the texts in one language, by its name
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/")
 		if name == "" {
@@ -50,6 +52,11 @@ func website(files fs.FS) http.Handler {
 			return
 		}
 		f := load()
+		if to := r.URL.Query().Get("to"); name == "lang.txt" && languageName.MatchString(to) {
+			one, _ := words.LoadOrStore(to, sync.OnceValue(func() webFile { return pack(oneLanguage(f.plain, to), name) }))
+			f = one.(func() webFile)()
+			w.Header().Set("Cache-Control", "max-age=0, stale-while-revalidate=2592000") // the page needn't wait for it: a newer one is there the next time
+		}
 		if r.URL.Query().Get("v") == f.tag { // its address changes along with it
 			w.Header().Set("Cache-Control", "max-age=31536000, immutable")
 		}
@@ -65,6 +72,28 @@ func website(files fs.FS) http.Handler {
 		}
 		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
 	})
+}
+
+var languageName = regexp.MustCompile(`^[a-z]{2}$`)
+
+// oneLanguage leaves only English and one other in lang.txt, a fifth of it. All of it if there's no such language.
+func oneLanguage(all []byte, to string) []byte {
+	at, out := -1, []byte{}
+	for line := range bytes.Lines(all) {
+		words := strings.Split(strings.TrimRight(string(line), "\r\n"), "|")
+		if line[0] == '#' || len(words) < 2 {
+			continue
+		}
+		if at < 0 {
+			if at = slices.Index(words, to); at < 0 {
+				return all
+			}
+		}
+		if at < len(words) {
+			out = fmt.Appendf(out, "%s|%s\n", words[0], words[at])
+		}
+	}
+	return out
 }
 
 var itsFiles = regexp.MustCompile(`(?:src|href)="/([\w./-]+)`)
